@@ -557,7 +557,11 @@ export const ProjectResultsView = ({
                 </div>
                 <div className="flex justify-between items-center text-[10px] font-bold">
                   <span className="text-slate-400 uppercase">Material</span>
-                  <Badge variant="secondary" className="rounded-md bg-slate-100 text-slate-600 px-2 py-0.5">{(MATERIALS[material] as any)?.name ?? 'Unknown'}</Badge>
+                  <Badge variant="secondary" className="rounded-md bg-slate-100 text-slate-600 px-2 py-0.5">
+                    {project.isCustomOverride 
+                      ? (project.customMaterialName || 'Custom Material') 
+                      : (MATERIALS[material] as any)?.name ?? 'Unknown'}
+                  </Badge>
                 </div>
                 <div className="flex justify-between items-center text-[10px] font-bold">
                   <span className="text-slate-400 uppercase">Supports</span>

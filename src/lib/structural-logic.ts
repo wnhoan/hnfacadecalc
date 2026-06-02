@@ -42,6 +42,12 @@ export interface ProjectState {
   calculationMode: 'beam' | 'panel' | 'bracket' | 'sealant' | 'cast-in-embed';
   length: number;
   material: keyof typeof MATERIALS;
+  isCustomOverride?: boolean;
+  customMaterialE?: number;
+  customMaterialYield?: number;
+  customMaterialPoisson?: number;
+  customMaterialDensity?: number;
+  customMaterialName?: string;
   panelMaterialId: keyof typeof PANEL_MATERIALS;
   sealantMaterialId: keyof typeof SEALANT_MATERIALS;
   bracketTypeId: string;
@@ -121,10 +127,10 @@ export const getProjectResults = (project: Project) => {
 
   const beamProps: BeamProperties = {
     length: project.length,
-    elasticModulus: (MATERIALS[project.material] as any)?.e ?? 70000,
+    elasticModulus: project.isCustomOverride ? (project.customMaterialE ?? 200000) : ((MATERIALS[project.material] as any)?.e ?? 70000),
     momentOfInertia: sectionProps.momentOfInertia,
     sectionModulus: sectionProps.sectionModulus,
-    yieldStrength: (MATERIALS[project.material] as any)?.yield ?? 160,
+    yieldStrength: project.isCustomOverride ? (project.customMaterialYield ?? 200) : ((MATERIALS[project.material] as any)?.yield ?? 160),
     safetyFactor: project.safetyFactor,
     supportCondition: project.supportCondition,
     beamType: project.beamType,
@@ -301,9 +307,8 @@ export const calculateSealantResults = (project: Project) => {
 };
 
 export const calculateBracketResults = (project: Project) => {
-  const mat = MATERIALS[project.material];
-  if (!mat) return null;
-  const fy = mat.yield;
+  const isOverridden = project.isCustomOverride;
+  const fy = isOverridden ? (project.customMaterialYield ?? 200) : (MATERIALS[project.material]?.yield ?? 160);
   const q_wind = project.windPressureInput;
   const totalForce = q_wind * project.tributaryArea * 1000;
   

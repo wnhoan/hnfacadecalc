@@ -223,6 +223,80 @@ function App() {
     }
     return 'aluminum_6061_t6';
   });
+  const [isCustomOverride, setIsCustomOverride] = useState<boolean>(() => {
+    const saved = localStorage.getItem('facadecalc_project');
+    if (saved) {
+      try {
+        const data = JSON.parse(saved);
+        return data.isCustomOverride ?? false;
+      } catch (e) { return false; }
+    }
+    return false;
+  });
+  const [customMaterialE, setCustomMaterialE] = useState<number>(() => {
+    const saved = localStorage.getItem('facadecalc_project');
+    if (saved) {
+      try {
+        const data = JSON.parse(saved);
+        return data.customMaterialE ?? 200000;
+      } catch (e) { return 200000; }
+    }
+    return 200000;
+  });
+  const [customMaterialYield, setCustomMaterialYield] = useState<number>(() => {
+    const saved = localStorage.getItem('facadecalc_project');
+    if (saved) {
+      try {
+        const data = JSON.parse(saved);
+        return data.customMaterialYield ?? 200;
+      } catch (e) { return 200; }
+    }
+    return 200;
+  });
+  const [customMaterialPoisson, setCustomMaterialPoisson] = useState<number>(() => {
+    const saved = localStorage.getItem('facadecalc_project');
+    if (saved) {
+      try {
+        const data = JSON.parse(saved);
+        return data.customMaterialPoisson ?? 0.3;
+      } catch (e) { return 0.3; }
+    }
+    return 0.3;
+  });
+  const [customMaterialDensity, setCustomMaterialDensity] = useState<number>(() => {
+    const saved = localStorage.getItem('facadecalc_project');
+    if (saved) {
+      try {
+        const data = JSON.parse(saved);
+        return data.customMaterialDensity ?? 7850;
+      } catch (e) { return 7850; }
+    }
+    return 7850;
+  });
+  const [customMaterialName, setCustomMaterialName] = useState<string>(() => {
+    const saved = localStorage.getItem('facadecalc_project');
+    if (saved) {
+      try {
+        const data = JSON.parse(saved);
+        return data.customMaterialName ?? 'Custom Material';
+      } catch (e) { return 'Custom Material'; }
+    }
+    return 'Custom Material';
+  });
+
+  const activeMaterialProps = useMemo(() => {
+    if (isCustomOverride) {
+      return {
+        name: customMaterialName || 'Custom Material',
+        e: customMaterialE,
+        yield: customMaterialYield,
+        poisson: customMaterialPoisson,
+        density: customMaterialDensity,
+        category: 'Custom'
+      };
+    }
+    return MATERIALS[material] || MATERIALS.aluminum_6061_t6;
+  }, [material, isCustomOverride, customMaterialName, customMaterialE, customMaterialYield, customMaterialPoisson, customMaterialDensity]);
   const [sectionType, setSectionType] = useState<'solid' | 'hollow' | 'channel' | 'l-plate' | 'i-beam' | 't-section'>(() => {
     const saved = localStorage.getItem('facadecalc_project');
     if (saved) {
@@ -596,6 +670,12 @@ function App() {
     calculationMode,
     length,
     material,
+    isCustomOverride,
+    customMaterialE,
+    customMaterialYield,
+    customMaterialPoisson,
+    customMaterialDensity,
+    customMaterialName,
     panelMaterialId,
     sealantMaterialId,
     bracketTypeId,
@@ -647,6 +727,12 @@ function App() {
     setCalculationMode(state.calculationMode ?? 'beam');
     setLength(state.length);
     setMaterial(state.material);
+    setIsCustomOverride(state.isCustomOverride ?? false);
+    setCustomMaterialE(state.customMaterialE ?? 200000);
+    setCustomMaterialYield(state.customMaterialYield ?? 200);
+    setCustomMaterialPoisson(state.customMaterialPoisson ?? 0.3);
+    setCustomMaterialDensity(state.customMaterialDensity ?? 7850);
+    setCustomMaterialName(state.customMaterialName ?? 'Custom Material');
     setPanelMaterialId(state.panelMaterialId ?? 'aluminum_solid');
     setSealantMaterialId(state.sealantMaterialId ?? 'silicone_structural');
     setBracketTypeId(state.bracketTypeId as any);
@@ -936,13 +1022,13 @@ function App() {
 
   const beamProps: BeamProperties = useMemo(() => ({
     length,
-    elasticModulus: MATERIALS[material]?.e ?? 70000,
+    elasticModulus: activeMaterialProps.e,
     momentOfInertia: sectionProps.momentOfInertia,
     sectionModulus: sectionProps.sectionModulus,
-    yieldStrength: MATERIALS[material]?.yield ?? 160,
+    yieldStrength: activeMaterialProps.yield,
     safetyFactor,
     supportCondition,
-  }), [length, material, sectionProps, safetyFactor, supportCondition]);
+  }), [length, activeMaterialProps, sectionProps, safetyFactor, supportCondition]);
 
   const results = useMemo(() => {
     try {
@@ -1003,12 +1089,11 @@ function App() {
 
   const selfWeightPerUnit = useMemo(() => {
     const areaMm2 = sectionProps.area ?? 0;
-    const mat = MATERIALS[material as keyof typeof MATERIALS] as any;
-    const densityKgM3 = mat?.density ?? 2700;
+    const densityKgM3 = activeMaterialProps.density ?? 2700;
     // Area (mm2) * 1e-6 (m2) * Density (kg/m3) * 9.81 (N/kg) = N/m
     // Divide by 1000 to get N/mm
     return (areaMm2 * 1e-6 * densityKgM3 * 9.81) / 1000;
-  }, [sectionProps.area, material]);
+  }, [sectionProps.area, activeMaterialProps]);
 
   const totalDeadMagnitude = useMemo(() => {
     const appliedDead = loads
@@ -2412,37 +2497,148 @@ function App() {
                       </div>
                     )}
                     
-                    <div className="grid gap-1.5">
-                      <Label className="text-[10px] uppercase font-bold text-slate-400">{calculationMode === 'beam' ? t.material : (calculationMode === 'panel' ? t.skinMaterial : 'Structure Material')}</Label>
-                      {calculationMode === 'beam' ? (
-                        <Select value={material} onValueChange={(v: any) => setMaterial(v)}>
-                          <SelectTrigger className="bg-white h-8 text-sm">
-                            <SelectValue />
-                          </SelectTrigger>
-                          <SelectContent>
-                            {Array.from(new Set(Object.values(MATERIALS).map(m => m.category))).map(category => (
-                              <SelectGroup key={category}>
-                                <SelectLabel className="text-blue-600 font-bold px-2 py-1.5 text-[10px] uppercase tracking-wider bg-blue-50/50">{category}</SelectLabel>
-                                {Object.entries(MATERIALS)
-                                  .filter(([_, m]) => m.category === category)
-                                  .map(([key, m]) => (
-                                    <SelectItem key={key} value={key} className="text-xs">{m.name}</SelectItem>
-                                  ))}
-                              </SelectGroup>
-                            ))}
-                          </SelectContent>
-                        </Select>
-                      ) : (
-                        <Select value={panelMaterialId} onValueChange={(v: any) => setPanelMaterialId(v)}>
-                          <SelectTrigger className="bg-white h-8 text-sm">
-                            <SelectValue />
-                          </SelectTrigger>
-                          <SelectContent>
-                            {Object.entries(PANEL_MATERIALS).map(([key, m]) => (
-                              <SelectItem key={key} value={key} className="text-xs">{m.name}</SelectItem>
-                            ))}
-                          </SelectContent>
-                        </Select>
+                    <div className="space-y-4">
+                      <div className="grid gap-1.5">
+                        <Label className="text-[10px] uppercase font-bold text-slate-400">{calculationMode === 'beam' ? t.material : (calculationMode === 'panel' ? t.skinMaterial : 'Structure Material')}</Label>
+                        {calculationMode === 'beam' ? (
+                          <Select value={material} onValueChange={(v: any) => {
+                            setMaterial(v);
+                            const selected = MATERIALS[v as keyof typeof MATERIALS];
+                            if (selected) {
+                              setCustomMaterialName(selected.name);
+                              setCustomMaterialE(selected.e);
+                              setCustomMaterialYield(selected.yield);
+                              setCustomMaterialPoisson(selected.poisson ?? 0.3);
+                              setCustomMaterialDensity(selected.density ?? 2700);
+                            }
+                          }}>
+                            <SelectTrigger className="bg-white h-8 text-xs">
+                              <SelectValue />
+                            </SelectTrigger>
+                            <SelectContent>
+                              {Array.from(new Set(Object.values(MATERIALS).map(m => m.category))).map(category => (
+                                <SelectGroup key={category}>
+                                  <SelectLabel className="text-blue-600 font-bold px-2 py-1 text-[9px] uppercase tracking-wider bg-blue-50/50">{category}</SelectLabel>
+                                  {Object.entries(MATERIALS)
+                                    .filter(([_, m]) => m.category === category)
+                                    .map(([key, m]) => (
+                                      <SelectItem key={key} value={key} className="text-xs">{m.name}</SelectItem>
+                                    ))}
+                                </SelectGroup>
+                              ))}
+                            </SelectContent>
+                          </Select>
+                        ) : (
+                          <Select value={panelMaterialId} onValueChange={(v: any) => setPanelMaterialId(v)}>
+                            <SelectTrigger className="bg-white h-8 text-xs">
+                              <SelectValue />
+                            </SelectTrigger>
+                            <SelectContent>
+                              {Object.entries(PANEL_MATERIALS).map(([key, m]) => (
+                                <SelectItem key={key} value={key} className="text-xs">{m.name}</SelectItem>
+                              ))}
+                            </SelectContent>
+                          </Select>
+                        )}
+                      </div>
+
+                      {calculationMode === 'beam' && (
+                        <div className="border border-slate-200/80 rounded-xl p-3 bg-slate-50/30 space-y-3 transition-all duration-200">
+                          <div className="flex items-center justify-between">
+                            <div className="flex items-center gap-1.5">
+                              <span className="text-[11px] font-bold text-slate-700">Custom Modifiers</span>
+                              <Tooltip>
+                                <TooltipTrigger className="text-slate-400 hover:text-slate-600 cursor-help bg-transparent border-none p-0 flex items-center">
+                                  <HelpCircle className="w-3 h-3" />
+                                </TooltipTrigger>
+                                <TooltipContent className="max-w-[220px] text-[10px] p-2 leading-relaxed">
+                                  Enable this toggle to manually edit details like young's modulus, yield stress, density, and Poisson's factor.
+                                </TooltipContent>
+                              </Tooltip>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => setIsCustomOverride(!isCustomOverride)}
+                              className={cn(
+                                "relative inline-flex h-4 w-8 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none",
+                                isCustomOverride ? "bg-blue-600" : "bg-slate-200"
+                              )}
+                            >
+                              <span
+                                className={cn(
+                                  "pointer-events-none inline-block h-3 w-3 transform rounded-full bg-white shadow ring-0 transition duration-200 ease-in-out",
+                                  isCustomOverride ? "translate-x-4" : "translate-x-0"
+                                )}
+                              />
+                            </button>
+                          </div>
+
+                          {isCustomOverride && (
+                            <div className="space-y-3 pt-2.5 border-t border-slate-200/50 animate-in fade-in slide-in-from-top-1 duration-200">
+                              <div className="grid gap-1">
+                                <Label className="text-[9px] font-bold text-slate-400 uppercase">Interactive Override Name</Label>
+                                <input
+                                  type="text"
+                                  className="bg-white border text-slate-700 rounded h-7 px-2 text-xs focus:ring-1 focus:ring-blue-500 w-full"
+                                  value={customMaterialName}
+                                  onChange={(e) => setCustomMaterialName(e.target.value)}
+                                  placeholder="Custom Grade"
+                                />
+                              </div>
+
+                              <div className="grid grid-cols-2 gap-2">
+                                <div className="grid gap-1">
+                                  <Label className="text-[9px] font-bold text-slate-400 uppercase">Modulus E ({u.stress})</Label>
+                                  <input
+                                    type="number"
+                                    className="bg-white border text-slate-700 rounded h-7 px-2 text-xs focus:ring-1 focus:ring-blue-500 w-full font-mono font-medium"
+                                    value={toDisplay(customMaterialE, 'stress')}
+                                    onChange={(e) => {
+                                      const val = parseFloat(e.target.value) || 0;
+                                      setCustomMaterialE(fromDisplay(val, 'stress'));
+                                    }}
+                                  />
+                                </div>
+                                <div className="grid gap-1">
+                                  <Label className="text-[9px] font-bold text-slate-400 uppercase">Yield fy ({u.stress})</Label>
+                                  <input
+                                    type="number"
+                                    className="bg-white border text-slate-700 rounded h-7 px-2 text-xs focus:ring-1 focus:ring-blue-500 w-full font-mono font-medium"
+                                    value={toDisplay(customMaterialYield, 'stress')}
+                                    onChange={(e) => {
+                                      const val = parseFloat(e.target.value) || 0;
+                                      setCustomMaterialYield(fromDisplay(val, 'stress'));
+                                    }}
+                                  />
+                                </div>
+                              </div>
+
+                              <div className="grid grid-cols-2 gap-2">
+                                <div className="grid gap-1">
+                                  <Label className="text-[9px] font-bold text-slate-400 uppercase">Poisson Ratio (ν)</Label>
+                                  <input
+                                    type="number"
+                                    step="0.01"
+                                    min="0"
+                                    max="0.5"
+                                    className="bg-white border text-slate-700 rounded h-7 px-2 text-xs focus:ring-1 focus:ring-blue-500 w-full font-mono font-medium"
+                                    value={customMaterialPoisson}
+                                    onChange={(e) => setCustomMaterialPoisson(parseFloat(e.target.value) || 0.3)}
+                                  />
+                                </div>
+                                <div className="grid gap-1">
+                                  <Label className="text-[9px] font-bold text-slate-400 uppercase">Density ρ (kg/m³)</Label>
+                                  <input
+                                    type="number"
+                                    className="bg-white border text-slate-700 rounded h-7 px-2 text-xs focus:ring-1 focus:ring-blue-500 w-full font-mono font-medium"
+                                    value={customMaterialDensity}
+                                    onChange={(e) => setCustomMaterialDensity(parseInt(e.target.value) || 7850)}
+                                  />
+                                </div>
+                              </div>
+                            </div>
+                          )}
+                        </div>
                       )}
                     </div>
 
@@ -2980,7 +3176,7 @@ function App() {
                 <Info className="w-3.5 h-3.5" />
                 <span className="text-[10px] font-bold uppercase tracking-widest">{t.materialProps}</span>
               </div>
-              <CardTitle className="text-sm sm:text-base">{(MATERIALS[material] as any)?.name ?? 'Unknown'}</CardTitle>
+              <CardTitle className="text-sm sm:text-base">{activeMaterialProps.name}</CardTitle>
             </CardHeader>
             <CardContent className="p-3 sm:p-4 space-y-3">
               <div className="grid grid-cols-2 gap-3">
@@ -2994,7 +3190,7 @@ function App() {
                     </TooltipContent>
                   </Tooltip>
                   <div className="text-xs font-semibold bg-slate-50 p-1.5 rounded border border-slate-100">
-                    {toDisplay((MATERIALS[material] as any)?.e ?? 70000, 'stress').toLocaleString()} {u.stress}
+                    {toDisplay(activeMaterialProps.e, 'stress').toLocaleString()} {u.stress}
                   </div>
                 </div>
                 <div className="space-y-1">
@@ -3007,7 +3203,7 @@ function App() {
                     </TooltipContent>
                   </Tooltip>
                   <div className="text-xs font-semibold bg-slate-50 p-1.5 rounded border border-slate-100">
-                    {toDisplay((MATERIALS[material] as any)?.yield ?? 160, 'stress').toLocaleString()} {u.stress}
+                    {toDisplay(activeMaterialProps.yield, 'stress').toLocaleString()} {u.stress}
                   </div>
                 </div>
                 <div className="space-y-1">
@@ -3020,7 +3216,7 @@ function App() {
                     </TooltipContent>
                   </Tooltip>
                   <div className="text-xs font-semibold bg-slate-50 p-1.5 rounded border border-slate-100">
-                    {(MATERIALS[material] as any)?.poisson?.toFixed(2) ?? '-'}
+                    {activeMaterialProps.poisson?.toFixed(2) ?? '-'}
                   </div>
                 </div>
               </div>
@@ -3325,7 +3521,7 @@ function App() {
                           <div className="flex gap-2"><span className="font-bold text-slate-700">Description:</span> <span className="truncate max-w-[200px]">{projectDescription || 'N/A'}</span></div>
                           <div className="flex gap-2"><span className="font-bold text-slate-700">Design Code:</span> <span className="text-blue-700 font-bold">{selectedCodeId}</span></div>
                           <div className="flex gap-2"><span className="font-bold text-slate-700">Combination:</span> <span>{activeCombination.name}</span></div>
-                          <div className="flex gap-2"><span className="font-bold text-slate-700">Material:</span> <span>{(MATERIALS[material] as any)?.name ?? 'Unknown'}</span></div>
+                          <div className="flex gap-2"><span className="font-bold text-slate-700">Material:</span> <span>{activeMaterialProps.name}</span></div>
                           <div className="flex gap-2"><span className="font-bold text-slate-700">Span:</span> <span>{toDisplay(length ?? 0, 'length').toFixed(unitSystem === 'metric' ? 0 : 2)} {u.length}</span></div>
                           <div className="flex gap-2"><span className="font-bold text-slate-700">Section:</span> <span>{(['hollow', 'channel', 'i-beam', 't-section'].includes(sectionType)) ? `${toDisplay(width ?? 0, 'length').toFixed(unitSystem === 'metric' ? 0 : 2)}x${toDisplay(height ?? 0, 'length').toFixed(unitSystem === 'metric' ? 0 : 2)}x${toDisplay(thickness ?? 0, 'length').toFixed(unitSystem === 'metric' ? 1 : 3)}${u.length}` : `${toDisplay(width ?? 0, 'length').toFixed(unitSystem === 'metric' ? 0 : 2)}x${toDisplay(height ?? 0, 'length').toFixed(unitSystem === 'metric' ? 0 : 2)}${u.length}`}</span></div>
                         </div>
@@ -3816,20 +4012,20 @@ function App() {
                   <div className="bg-slate-50 p-3 rounded-lg border border-slate-100 space-y-1.5">
                     <div className="flex justify-between items-center">
                       <span className="text-[10px] text-slate-500">Elastic Modulus (E)</span>
-                      <span className="text-[10px] font-mono font-bold text-blue-600">{toDisplay((MATERIALS[material] as any)?.e ?? 70000, 'stress').toLocaleString()} {u.stress}</span>
+                      <span className="text-[10px] font-mono font-bold text-blue-600">{toDisplay(activeMaterialProps.e, 'stress').toLocaleString()} {u.stress}</span>
                     </div>
                     <div className="flex justify-between items-center">
                       <span className="text-[10px] text-slate-500">Yield Strength (fy)</span>
-                      <span className="text-[10px] font-mono font-bold text-blue-600">{toDisplay((MATERIALS[material] as any)?.yield ?? 160, 'stress').toFixed(0)} {u.stress}</span>
+                      <span className="text-[10px] font-mono font-bold text-blue-600">{toDisplay(activeMaterialProps.yield, 'stress').toFixed(0)} {u.stress}</span>
                     </div>
                     <div className="flex justify-between items-center">
                       <span className="text-[10px] text-slate-500">Poisson's Ratio (ν)</span>
-                      <span className="text-[10px] font-mono font-bold text-blue-600">{(MATERIALS[material] as any)?.poisson?.toFixed(2) ?? '-'}</span>
+                      <span className="text-[10px] font-mono font-bold text-blue-600">{activeMaterialProps.poisson?.toFixed(2) ?? '-'}</span>
                     </div>
                     <div className="flex justify-between items-center pt-1 border-t border-slate-200">
                       <span className="text-[10px] text-slate-500">Allowable Stress</span>
                       <span className="text-[10px] font-mono font-bold text-green-600">
-                        {toDisplay(((MATERIALS[material] as any)?.yield ?? 160) / safetyFactor, 'stress').toFixed(unitSystem === 'metric' ? 1 : 0)} {u.stress}
+                        {toDisplay(activeMaterialProps.yield / safetyFactor, 'stress').toFixed(unitSystem === 'metric' ? 1 : 0)} {u.stress}
                       </span>
                     </div>
                   </div>

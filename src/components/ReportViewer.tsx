@@ -166,8 +166,16 @@ export function ReportViewer({ project }: { project: Project }) {
            </div>
            <div className="bg-slate-50 p-4 border rounded-xl">
              <p className="text-[10px] font-black uppercase text-slate-400 mb-1">Material</p>
-             <p className="text-sm font-black uppercase tracking-tight">{MATERIALS[project.material]?.name}</p>
-             <p className="text-xs text-slate-500 mt-1">E: {MATERIALS[project.material]?.e} MPa</p>
+             <p className="text-sm font-black uppercase tracking-tight">
+               {project.isCustomOverride 
+                 ? (project.customMaterialName || 'Custom Material') 
+                 : (MATERIALS[project.material] as any)?.name ?? 'Unknown'}
+             </p>
+             <p className="text-xs text-slate-500 mt-1">
+               E: {project.isCustomOverride 
+                 ? `${project.customMaterialE} MPa` 
+                 : `${(MATERIALS[project.material] as any)?.e ?? 70000} MPa`}
+             </p>
            </div>
            <div className="bg-slate-50 p-4 border rounded-xl">
              <p className="text-[10px] font-black uppercase text-slate-400 mb-1">Support Condition</p>
