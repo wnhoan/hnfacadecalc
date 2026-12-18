@@ -358,11 +358,11 @@ export const calculateCastInEmbedResults = (project: Project) => {
   });
 };
 
-export const createNewProject = (id: string, title: string = 'New Project'): Project => ({
+export const createNewProject = (id: string, title: string = 'Riyadh Project'): Project => ({
   id,
   projectTitle: title,
-  projectLocation: 'Shanghai, China',
-  projectDescription: 'Structural analysis for Shanghai facade project.',
+  projectLocation: 'Riyadh, Saudi Arabia',
+  projectDescription: 'Structural analysis for Riyadh facade project.',
   projectDate: new Date().toISOString().split('T')[0],
   projectTime: new Date().toTimeString().split(' ')[0].slice(0, 5),
   projectAttachment: '',
@@ -401,12 +401,12 @@ export const createNewProject = (id: string, title: string = 'New Project'): Pro
   embedDepth: 120,
   edgeDistance: 150,
   concreteGrade: 30,
-  selectedCodeId: 'Shanghai',
+  selectedCodeId: 'Saudi Arabia',
   loads: [{ id: '1', type: 'udl', category: 'dead', value: 0.5 }],
   combinations: DEFAULT_COMBINATIONS,
   activeCombinationId: 'c1',
-  seismicRegion: 'china',
-  seismicCoeff: SEISMIC_REGIONS.china.coeff,
+  seismicRegion: 'saudi_arabia',
+  seismicCoeff: SEISMIC_REGIONS.saudi_arabia.coeff,
   unitSystem: 'metric',
   projectNotes: 'Initial structural calculation for project.'
 });
@@ -452,3 +452,255 @@ export const getCriticalPoints = (results: any, unitSystem: string, u: any, toDi
     }]
   };
 };
+
+export interface PlacementOption {
+  id: string;
+  label: string;
+  position: number;
+  midSpanDeflection: number;
+  maxDeflection: number;
+  maxMoment: number;
+  reductionPercent: number;
+  description: string;
+}
+
+export interface OptimizedPlacementSuggestion {
+  targetLoadId: string;
+  targetLoadValue: number;
+  targetLoadCategory: string;
+  length: number;
+  currentPosition: number;
+  optimizedPosition: number;
+  currentMidSpanDeflection: number;
+  optimizedMidSpanDeflection: number;
+  deflectionReductionPercent: number;
+  currentMaxDeflection: number;
+  optimizedMaxDeflection: number;
+  currentMaxMoment: number;
+  optimizedMaxMoment: number;
+  currentMaxStress: number;
+  optimizedMaxStress: number;
+  currentCurve: { x: number; deflection: number }[];
+  optimizedCurve: { x: number; deflection: number }[];
+  options: PlacementOption[];
+  rationale: string;
+}
+
+export function evaluatePointLoadAtPosition(
+  targetLoadId: string,
+  testPosition: number,
+  beamProps: BeamProperties,
+  loads: Load[],
+  activeCombination: Combination,
+  steps: number = 100
+) {
+  const testLoads = loads.map(load => 
+    load.id === targetLoadId ? { ...load, position: testPosition } : load
+  );
+  
+  const testFactoredLoads = testLoads.map(load => ({
+    ...load,
+    value: load.value * ((activeCombination.factors as any)?.[load.category] ?? 0),
+    value2: load.value2 !== undefined ? load.value2 * ((activeCombination.factors as any)?.[load.category] ?? 0) : undefined,
+  }));
+
+  const res = calculateBeam(beamProps, testFactoredLoads, steps);
+  const midX = beamProps.length / 2;
+  const midIndex = Math.min(
+    Math.max(0, Math.round((midX / beamProps.length) * steps)),
+    res.points.length - 1
+  );
+  const midPoint = res.points[midIndex] || { deflection: 0, moment: 0, stress: 0 };
+
+  return {
+    midSpanDeflection: midPoint.deflection,
+    maxDeflection: res.summary.maxDeflection,
+    maxMoment: res.summary.maxMoment,
+    maxStress: res.summary.maxStress,
+    summary: res.summary,
+    points: res.points,
+  };
+}
+
+export function suggestOptimizedPointLoadPlacement(
+  targetLoadId: string,
+  beamProps: BeamProperties,
+  loads: Load[],
+  activeCombination: Combination
+): OptimizedPlacementSuggestion | null {
+  const targetLoad = loads.find(l => l.id === targetLoadId);
+  if (!targetLoad || targetLoad.type !== 'point') return null;
+
+  const length = beamProps.length;
+  if (length <= 0) return null;
+
+  const currentPos = targetLoad.position ?? (length / 2);
+  const currentEval = evaluatePointLoadAtPosition(targetLoadId, currentPos, beamProps, loads, activeCombination, 100);
+  const currentMidDefl = currentEval.midSpanDeflection;
+  const currentAbsMid = Math.abs(currentMidDefl);
+
+  // Search for the global minimum along the beam span
+  const sampleSteps = 120;
+  let bestPos = currentPos;
+  let minAbsMid = Infinity;
+
+  for (let i = 0; i <= sampleSteps; i++) {
+    const x = (length * i) / sampleSteps;
+    const testEval = evaluatePointLoadAtPosition(targetLoadId, x, beamProps, loads, activeCombination, 60);
+    const absMid = Math.abs(testEval.midSpanDeflection);
+    if (absMid < minAbsMid) {
+      minAbsMid = absMid;
+      bestPos = x;
+    }
+  }
+
+  // Refine search around bestPos (+/- step size)
+  const stepSize = length / sampleSteps;
+  const refineStart = Math.max(0, bestPos - stepSize);
+  const refineEnd = Math.min(length, bestPos + stepSize);
+  const refineSteps = 20;
+
+  for (let j = 0; j <= refineSteps; j++) {
+    const x = refineStart + ((refineEnd - refineStart) * j) / refineSteps;
+    const testEval = evaluatePointLoadAtPosition(targetLoadId, x, beamProps, loads, activeCombination, 60);
+    const absMid = Math.abs(testEval.midSpanDeflection);
+    if (absMid < minAbsMid) {
+      minAbsMid = absMid;
+      bestPos = x;
+    }
+  }
+
+  // Re-evaluate best position with higher fidelity (100 steps)
+  const bestEval = evaluatePointLoadAtPosition(targetLoadId, bestPos, beamProps, loads, activeCombination, 100);
+
+  // Strategic Candidate Options for Facade Engineering
+  const candidateConfigs: { id: string; label: string; pos: number; desc: string }[] = [];
+
+  // 1. Recommended Global Optimum
+  candidateConfigs.push({
+    id: 'global_optimum',
+    label: 'Calculated Optimum',
+    pos: Math.round(bestPos),
+    desc: 'Mathematical minimum for mid-span deflection',
+  });
+
+  // 2. Near Left Support (or at left support)
+  if (Math.abs(bestPos - 0) > 10) {
+    candidateConfigs.push({
+      id: 'left_support',
+      label: 'Near Left Support (x = 0)',
+      pos: 0,
+      desc: 'Transfers shear directly into the left support bracket',
+    });
+  }
+
+  // 3. Facade 1/5 Setting Block (L / 5)
+  const fifthPos = Math.round(length * 0.2);
+  candidateConfigs.push({
+    id: 'fifth_point',
+    label: '1/5 Span (Setting Block)',
+    pos: fifthPos,
+    desc: 'Industry standard for curtain wall glass dead-load setting blocks',
+  });
+
+  // 4. Facade 1/4 Transom Point (L / 4)
+  const quarterPos = Math.round(length * 0.25);
+  candidateConfigs.push({
+    id: 'quarter_point',
+    label: '1/4 Span (Transom Joint)',
+    pos: quarterPos,
+    desc: 'Standard architectural transom fixing location',
+  });
+
+  // 5. Intermediate support if continuous beam
+  if (beamProps.intermediateSupports && beamProps.intermediateSupports.length > 0) {
+    beamProps.intermediateSupports.forEach((sp, idx) => {
+      candidateConfigs.push({
+        id: `intermediate_${idx}`,
+        label: `Intermediate Support #${idx + 1}`,
+        pos: Math.round(sp),
+        desc: 'Over intermediate pinned anchor to eliminate flexural span deflection',
+      });
+    });
+  }
+
+  // 6. Near Right Support
+  if (Math.abs(bestPos - length) > 10) {
+    candidateConfigs.push({
+      id: 'right_support',
+      label: 'Near Right Support (x = L)',
+      pos: length,
+      desc: 'Transfers reaction directly into the right support bracket',
+    });
+  }
+
+  // Evaluate each candidate
+  const options: PlacementOption[] = candidateConfigs.map(c => {
+    const cEval = evaluatePointLoadAtPosition(targetLoadId, c.pos, beamProps, loads, activeCombination, 80);
+    const cAbsMid = Math.abs(cEval.midSpanDeflection);
+    const reductionPercent = currentAbsMid > 1e-4
+      ? ((currentAbsMid - cAbsMid) / currentAbsMid) * 100
+      : 0;
+
+    return {
+      id: c.id,
+      label: c.label,
+      position: c.pos,
+      midSpanDeflection: cEval.midSpanDeflection,
+      maxDeflection: cEval.maxDeflection,
+      maxMoment: cEval.maxMoment,
+      reductionPercent: Number(reductionPercent.toFixed(1)),
+      description: c.desc,
+    };
+  });
+
+  const deflectionReductionPercent = currentAbsMid > 1e-4
+    ? ((currentAbsMid - minAbsMid) / currentAbsMid) * 100
+    : 0;
+
+  // Sample deflection curves (sampled at 40 points for smooth, lightweight visualizer)
+  const curveSamples = 40;
+  const currentCurve: { x: number; deflection: number }[] = [];
+  const optimizedCurve: { x: number; deflection: number }[] = [];
+
+  for (let k = 0; k <= curveSamples; k++) {
+    const targetX = (length * k) / curveSamples;
+    const currIdx = Math.min(Math.round((targetX / length) * (currentEval.points.length - 1)), currentEval.points.length - 1);
+    const optIdx = Math.min(Math.round((targetX / length) * (bestEval.points.length - 1)), bestEval.points.length - 1);
+    currentCurve.push({ x: targetX, deflection: currentEval.points[currIdx]?.deflection ?? 0 });
+    optimizedCurve.push({ x: targetX, deflection: bestEval.points[optIdx]?.deflection ?? 0 });
+  }
+
+  // Formulate rationale
+  let rationale = `Moving point load to ${Math.round(bestPos)} mm reduces mid-span deflection from ${Math.abs(currentMidDefl).toFixed(2)} mm to ${minAbsMid.toFixed(2)} mm (${Math.max(0, deflectionReductionPercent).toFixed(1)}% reduction).`;
+  if (beamProps.supportCondition === 'simply_supported') {
+    rationale += ` On a simply supported span, placing point loads closer to the reaction supports minimizes the bending moment lever arm relative to the mid-span.`;
+  } else if (beamProps.supportCondition === 'cantilever') {
+    rationale += ` On a cantilever, placing the load closest to the fixed root maximizes root shear transfer while suppressing free-end curvature.`;
+  } else if (beamProps.supportCondition === 'continuous') {
+    rationale += ` On a continuous beam, aligning the point load with rigid supports directs forces into support columns and avoids sagging in the adjacent spans.`;
+  }
+
+  return {
+    targetLoadId,
+    targetLoadValue: targetLoad.value,
+    targetLoadCategory: targetLoad.category,
+    length,
+    currentPosition: Math.round(currentPos),
+    optimizedPosition: Math.round(bestPos),
+    currentMidSpanDeflection: currentMidDefl,
+    optimizedMidSpanDeflection: bestEval.midSpanDeflection,
+    deflectionReductionPercent: Number(deflectionReductionPercent.toFixed(1)),
+    currentMaxDeflection: currentEval.maxDeflection,
+    optimizedMaxDeflection: bestEval.maxDeflection,
+    currentMaxMoment: currentEval.maxMoment,
+    optimizedMaxMoment: bestEval.maxMoment,
+    currentMaxStress: currentEval.maxStress,
+    optimizedMaxStress: bestEval.maxStress,
+    currentCurve,
+    optimizedCurve,
+    options,
+    rationale,
+  };
+}
+

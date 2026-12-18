@@ -107,39 +107,41 @@ export const CalculusStepsCard = ({
   }) : null;
 
   return (
-    <Card className="shadow-sm border-slate-200 overflow-hidden">
-      <CardHeader className="p-3 sm:p-4 border-b bg-slate-50/50">
-        <div className="flex items-center justify-between">
-          <div className="flex items-center gap-2 text-blue-600">
-            <Activity className="w-3.5 h-3.5" />
-            <span className="text-[10px] font-bold uppercase tracking-widest">Calculus Steps</span>
+    <Card className="shadow-sm border-slate-200 overflow-hidden bg-white">
+      <CardHeader className="p-4 border-b bg-slate-50/50 space-y-3">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div>
+            <div className="flex items-center gap-2 text-blue-600 mb-0.5">
+              <Activity className="w-3.5 h-3.5" />
+              <span className="text-[10px] font-bold uppercase tracking-widest">Calculus Steps</span>
+            </div>
+            <CardTitle className="text-sm sm:text-base">Detailed Calculation Steps</CardTitle>
           </div>
-          <div className="flex gap-2">
-            <div className="flex items-center gap-1.5 bg-white px-2 py-1 rounded-md border border-slate-200 shadow-sm">
-              <span className="text-[9px] font-bold text-slate-400 uppercase">Section</span>
+          <div className="flex flex-wrap gap-1.5 sm:gap-2">
+            <div className="flex items-center gap-1.5 bg-white px-2.5 py-1 rounded-lg border border-slate-200 shadow-2xs">
+              <span className="text-[9px] font-bold text-slate-500 uppercase">Section</span>
               <Switch checked={options.section} onCheckedChange={() => toggleOption('section')} className="scale-75" />
             </div>
-            <div className="flex items-center gap-1.5 bg-white px-2 py-1 rounded-md border border-slate-200 shadow-sm">
-              <span className="text-[9px] font-bold text-slate-400 uppercase">Loads</span>
+            <div className="flex items-center gap-1.5 bg-white px-2.5 py-1 rounded-lg border border-slate-200 shadow-2xs">
+              <span className="text-[9px] font-bold text-slate-500 uppercase">Loads</span>
               <Switch checked={options.loads} onCheckedChange={() => toggleOption('loads')} className="scale-75" />
             </div>
-            <div className="flex items-center gap-1.5 bg-white px-2 py-1 rounded-md border border-slate-200 shadow-sm">
-              <span className="text-[9px] font-bold text-slate-400 uppercase">Analysis</span>
+            <div className="flex items-center gap-1.5 bg-white px-2.5 py-1 rounded-lg border border-slate-200 shadow-2xs">
+              <span className="text-[9px] font-bold text-slate-500 uppercase">Analysis</span>
               <Switch checked={options.analysis} onCheckedChange={() => toggleOption('analysis')} className="scale-75" />
             </div>
-            <div className="flex items-center gap-1.5 bg-white px-2 py-1 rounded-md border border-slate-200 shadow-sm">
-              <span className="text-[9px] font-bold text-slate-400 uppercase">Stress</span>
+            <div className="flex items-center gap-1.5 bg-white px-2.5 py-1 rounded-lg border border-slate-200 shadow-2xs">
+              <span className="text-[9px] font-bold text-slate-500 uppercase">Stress</span>
               <Switch checked={options.stress} onCheckedChange={() => toggleOption('stress')} className="scale-75" />
             </div>
-            <div className="flex items-center gap-1.5 bg-white px-2 py-1 rounded-md border border-slate-200 shadow-sm">
-              <span className="text-[9px] font-bold text-slate-400 uppercase">Seismic</span>
+            <div className="flex items-center gap-1.5 bg-white px-2.5 py-1 rounded-lg border border-slate-200 shadow-2xs">
+              <span className="text-[9px] font-bold text-slate-500 uppercase">Seismic</span>
               <Switch checked={options.seismic} onCheckedChange={() => toggleOption('seismic')} className="scale-75" />
             </div>
           </div>
         </div>
-        <CardTitle className="text-sm sm:text-base mt-1">Detailed Calculation Steps</CardTitle>
       </CardHeader>
-      <CardContent className="p-4 space-y-6">
+      <CardContent className="p-4 sm:p-5 space-y-6 tabular-nums">
         {calculationMode === 'cast-in-embed' && options.section && (
           <div className="space-y-3">
             <h4 className="text-[10px] font-black text-blue-600 uppercase tracking-widest flex items-center gap-2">
@@ -362,7 +364,9 @@ export const CalculusStepsCard = ({
           </div>
         )}
 
-        {options.seismic && (
+        {options.seismic && (() => {
+          const activeSeismic = SEISMIC_REGIONS[seismicRegion as keyof typeof SEISMIC_REGIONS] || SEISMIC_REGIONS.china;
+          return (
           <div className="space-y-3">
             <h4 className="text-[10px] font-black text-rose-600 uppercase tracking-widest flex items-center gap-2">
               <Activity className="w-3 h-3" />
@@ -370,19 +374,19 @@ export const CalculusStepsCard = ({
             </h4>
             <div className="bg-rose-50/30 p-3 rounded-xl border border-rose-100/50 grid grid-cols-1 md:grid-cols-2 gap-4">
               <div className="space-y-2">
-                <p className="text-[10px] font-medium text-rose-700/70 italic uppercase tracking-wider font-bold">Region Database ({SEISMIC_REGIONS[seismicRegion as keyof typeof SEISMIC_REGIONS].name})</p>
+                <p className="text-[10px] font-medium text-rose-700/70 italic uppercase tracking-wider font-bold">Region Database ({activeSeismic.name})</p>
                 <div className="font-mono text-[11px] space-y-1.5">
                   <div className="bg-white/80 p-2 rounded border border-rose-100 flex justify-between">
                     <span className="text-slate-500">Peak Ground Accel (ag/g):</span>
-                    <span className="font-bold text-rose-600">{SEISMIC_REGIONS[seismicRegion as keyof typeof SEISMIC_REGIONS].accel.toFixed(3)}</span>
+                    <span className="font-bold text-rose-600">{activeSeismic.accel.toFixed(3)}</span>
                   </div>
                   <div className="bg-white/80 p-2 rounded border border-rose-100 flex justify-between">
                     <span className="text-slate-500">Importance Factor (Ie):</span>
-                    <span className="font-bold text-rose-600">{SEISMIC_REGIONS[seismicRegion as keyof typeof SEISMIC_REGIONS].importance.toFixed(2)}</span>
+                    <span className="font-bold text-rose-600">{activeSeismic.importance.toFixed(2)}</span>
                   </div>
                   <div className="bg-white/80 p-2 rounded border border-rose-100 flex justify-between">
                     <span className="text-slate-500">Resp. Mod Factor (R):</span>
-                    <span className="font-bold text-rose-600">{SEISMIC_REGIONS[seismicRegion as keyof typeof SEISMIC_REGIONS].respMod.toFixed(2)}</span>
+                    <span className="font-bold text-rose-600">{activeSeismic.respMod.toFixed(2)}</span>
                   </div>
                 </div>
               </div>
@@ -407,7 +411,8 @@ export const CalculusStepsCard = ({
               </div>
             </div>
           </div>
-        )}
+          );
+        })()}
 
         {options.stress && (
           <div className="space-y-3">

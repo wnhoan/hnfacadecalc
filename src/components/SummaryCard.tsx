@@ -41,7 +41,11 @@ export function SummaryCard({ label, value, subValue, icon: Icon, status, onClic
             {tooltip && (
               <TooltipProvider>
                 <Tooltip>
-                  <TooltipTrigger render={<Info className="w-3 h-3 text-slate-300" />} />
+                  <TooltipTrigger
+                    render={
+                      <Info className="w-3 h-3 text-slate-300" />
+                    }
+                  />
                   <TooltipContent>
                     <p className="max-w-xs">{tooltip}</p>
                   </TooltipContent>

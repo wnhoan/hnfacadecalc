@@ -26,6 +26,7 @@ interface BeamDiagramsProps {
     momentDisplay: string;
   };
   toDisplay: (val: number, type: any) => number;
+  isExpanded?: boolean;
 }
 
 const CustomTooltip = ({ active, payload, label, unit, title, xUnit }: any) => {
@@ -33,7 +34,7 @@ const CustomTooltip = ({ active, payload, label, unit, title, xUnit }: any) => {
     return (
       <div className="bg-white p-3 border border-slate-200 shadow-lg rounded-lg text-xs">
         <p className="font-bold text-slate-500 mb-1">Position: {label.toFixed(1)} {xUnit}</p>
-        <p className="font-black text-slate-900">
+        <p className="font-black text-slate-900 tabular-nums">
           {title}: {payload[0].value.toFixed(2)} {unit}
         </p>
       </div>
@@ -42,7 +43,7 @@ const CustomTooltip = ({ active, payload, label, unit, title, xUnit }: any) => {
   return null;
 };
 
-export const BeamDiagrams: React.FC<BeamDiagramsProps> = ({ points, unitSystem, u, toDisplay }) => {
+export const BeamDiagrams: React.FC<BeamDiagramsProps> = ({ points, unitSystem, u, toDisplay, isExpanded = false }) => {
   const chartData = points.map(p => ({
     x: toDisplay(p.x, 'length'), // use converted X
     shear: toDisplay(p.shear, 'forceDisplay'), // Use kN or kips
@@ -54,20 +55,24 @@ export const BeamDiagrams: React.FC<BeamDiagramsProps> = ({ points, unitSystem, 
   if (points.length === 0) return null;
 
   const xUnit = u.length;
+  const chartHeightClass = isExpanded ? "h-[260px]" : "h-[190px]";
 
   return (
-    <div className="grid grid-cols-1 gap-6 mt-2 p-4 pb-20">
+    <div className={cn(
+      "grid gap-4 p-3 sm:p-4",
+      isExpanded ? "grid-cols-1" : "grid-cols-1 @xl:grid-cols-2"
+    )}>
       {/* Shear Force Diagram */}
-      <Card className="border-slate-200 shadow-sm overflow-hidden rounded-xl">
-        <CardHeader className="p-4 border-b bg-slate-50/50 flex flex-row items-center justify-between">
+      <Card className="border-slate-200 shadow-xs overflow-hidden rounded-xl bg-white">
+        <CardHeader className="px-4 py-3 border-b bg-slate-50/50 flex flex-row items-center justify-between">
           <CardTitle className="text-[10px] font-black uppercase tracking-widest text-slate-500">
             Shear Force Diagram (V)
           </CardTitle>
           <Badge variant="outline" className="text-[9px] font-bold text-blue-600 bg-blue-50 border-blue-100 uppercase">{u.forceDisplay}</Badge>
         </CardHeader>
-        <CardContent className="p-0 pt-4 h-[180px]">
+        <CardContent className={cn("p-0 pt-3", chartHeightClass)}>
           <ResponsiveContainer width="100%" height="100%">
-            <AreaChart data={chartData} margin={{ top: 5, right: 30, left: 10, bottom: 20 }}>
+            <AreaChart data={chartData} margin={{ top: 5, right: 24, left: 4, bottom: 20 }}>
               <defs>
                 <linearGradient id="colorShear" x1="0" y1="0" x2="0" y2="1">
                   <stop offset="5%" stopColor="#3b82f6" stopOpacity={0.2}/>
@@ -108,16 +113,16 @@ export const BeamDiagrams: React.FC<BeamDiagramsProps> = ({ points, unitSystem, 
       </Card>
 
       {/* Bending Moment Diagram */}
-      <Card className="border-slate-200 shadow-sm overflow-hidden rounded-xl">
-        <CardHeader className="p-4 border-b bg-slate-50/50 flex flex-row items-center justify-between">
+      <Card className="border-slate-200 shadow-xs overflow-hidden rounded-xl bg-white">
+        <CardHeader className="px-4 py-3 border-b bg-slate-50/50 flex flex-row items-center justify-between">
           <CardTitle className="text-[10px] font-black uppercase tracking-widest text-slate-500">
             Bending Moment Diagram (M)
           </CardTitle>
           <Badge variant="outline" className="text-[9px] font-bold text-violet-600 bg-violet-50 border-violet-100 uppercase">{u.momentDisplay}</Badge>
         </CardHeader>
-        <CardContent className="p-0 pt-4 h-[180px]">
+        <CardContent className={cn("p-0 pt-3", chartHeightClass)}>
           <ResponsiveContainer width="100%" height="100%">
-            <AreaChart data={chartData} margin={{ top: 5, right: 30, left: 10, bottom: 20 }}>
+            <AreaChart data={chartData} margin={{ top: 5, right: 24, left: 4, bottom: 20 }}>
               <defs>
                 <linearGradient id="colorMoment" x1="0" y1="0" x2="0" y2="1">
                   <stop offset="5%" stopColor="#8b5cf6" stopOpacity={0.2}/>
@@ -158,16 +163,16 @@ export const BeamDiagrams: React.FC<BeamDiagramsProps> = ({ points, unitSystem, 
       </Card>
 
       {/* Stress Diagram */}
-      <Card className="border-slate-200 shadow-sm overflow-hidden rounded-xl">
-        <CardHeader className="p-4 border-b bg-slate-50/50 flex flex-row items-center justify-between">
+      <Card className="border-slate-200 shadow-xs overflow-hidden rounded-xl bg-white">
+        <CardHeader className="px-4 py-3 border-b bg-slate-50/50 flex flex-row items-center justify-between">
           <CardTitle className="text-[10px] font-black uppercase tracking-widest text-slate-500">
             Stress Diagram (σ)
           </CardTitle>
           <Badge variant="outline" className="text-[9px] font-bold text-amber-600 bg-amber-50 border-amber-100 uppercase">{u.stress}</Badge>
         </CardHeader>
-        <CardContent className="p-0 pt-4 h-[180px]">
+        <CardContent className={cn("p-0 pt-3", chartHeightClass)}>
           <ResponsiveContainer width="100%" height="100%">
-            <AreaChart data={chartData} margin={{ top: 5, right: 30, left: 10, bottom: 20 }}>
+            <AreaChart data={chartData} margin={{ top: 5, right: 24, left: 4, bottom: 20 }}>
               <defs>
                 <linearGradient id="colorStress" x1="0" y1="0" x2="0" y2="1">
                   <stop offset="5%" stopColor="#f59e0b" stopOpacity={0.2}/>
@@ -208,14 +213,14 @@ export const BeamDiagrams: React.FC<BeamDiagramsProps> = ({ points, unitSystem, 
       </Card>
 
       {/* Deflection Diagram */}
-      <Card className="border-slate-200 shadow-sm overflow-hidden rounded-xl">
-        <CardHeader className="p-4 border-b bg-slate-50/50 flex flex-row items-center justify-between">
+      <Card className="border-slate-200 shadow-xs overflow-hidden rounded-xl bg-white">
+        <CardHeader className="px-4 py-3 border-b bg-slate-50/50 flex flex-row items-center justify-between">
           <CardTitle className="text-[10px] font-black uppercase tracking-widest text-slate-500">
             Deflection Diagram (δ)
           </CardTitle>
           <Badge variant="outline" className="text-[9px] font-bold text-emerald-600 bg-emerald-50 border-emerald-100 uppercase">{u.length}</Badge>
         </CardHeader>
-        <CardContent className="p-0 pt-4 h-[180px]">
+        <CardContent className={cn("p-0 pt-3", chartHeightClass)}>
           <ResponsiveContainer width="100%" height="100%">
             <AreaChart data={chartData} margin={{ top: 5, right: 30, left: 10, bottom: 20 }}>
               <defs>

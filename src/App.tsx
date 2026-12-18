@@ -120,20 +120,6 @@ import { motion, AnimatePresence } from 'motion/react';
 import { cn } from '@/lib/utils';
 import { v4 as uuidv4 } from 'uuid';
 
-import { 
-  AreaChart, 
-  Area, 
-  XAxis, 
-  YAxis, 
-  CartesianGrid, 
-  Tooltip as RechartsTooltip, 
-  ResponsiveContainer, 
-  LineChart, 
-  Line, 
-  ReferenceLine,
-  Label as RechartsLabel
-} from 'recharts';
-
 // Custom Components
 import { BeamVisualizer3D } from './components/BeamVisualizer3D';
 import { BeamDiagrams } from './components/BeamDiagrams';
@@ -144,6 +130,7 @@ import { KeyMapDialog } from './components/LocationMap';
 import { CalculusStepsCard } from './components/CalculusSteps';
 import { ProjectResultsView, ReferenceAttachmentCard } from './components/ProjectResultsView';
 import { NumericInputWithControls } from './components/NumericInputWithControls';
+import { SuggestLoadPlacementDialog } from './components/SuggestLoadPlacementDialog';
 import { 
   SealantResultsView, 
   BracketResultsView, 
@@ -158,6 +145,7 @@ import {
   MATERIALS,
   LOAD_CATEGORIES,
   SEISMIC_REGIONS,
+  CODE_SEISMIC_MAPPING,
   LOCATION_SEISMIC_MAPPING,
   PANEL_MATERIALS,
   SEALANT_MATERIALS,
@@ -173,6 +161,11 @@ import {
 } from './constants';
 
 import { 
+  Project, 
+  ProjectState, 
+  HistoryState, 
+  Combination, 
+  Load, 
   getProjectResults, 
   calculatePanelResults, 
   calculateSealantResults, 
@@ -181,28 +174,23 @@ import {
   safeParseNumber,
   createNewProject,
   getCriticalPoints,
-  calculateBeam, 
-  calculateRectangularProperties, 
+  suggestOptimizedPointLoadPlacement
+} from './lib/structural-logic';
+
+import {
+  BeamProperties,
+  calculateBeam,
+  calculateRectangularProperties,
   calculateHollowRectangularProperties,
   calculateChannelProperties,
   calculateLPlateProperties,
   calculateIBeamProperties,
-  calculateTSectionProperties,
-  calculateCastInEmbed
-} from './lib/structural-logic';
-
-import type { 
-  Project, 
-  ProjectState, 
-  HistoryState as FullHistoryState, 
-  Combination, 
-  BeamProperties,
-  Load 
-} from './lib/structural-logic';
+  calculateTSectionProperties
+} from './lib/structural-engine';
 
 // Main App Component
 
-function App() {
+export function App() {
   const [length, setLength] = useState(() => {
     const saved = localStorage.getItem('facadecalc_project');
     if (saved) {
@@ -223,80 +211,6 @@ function App() {
     }
     return 'aluminum_6061_t6';
   });
-  const [isCustomOverride, setIsCustomOverride] = useState<boolean>(() => {
-    const saved = localStorage.getItem('facadecalc_project');
-    if (saved) {
-      try {
-        const data = JSON.parse(saved);
-        return data.isCustomOverride ?? false;
-      } catch (e) { return false; }
-    }
-    return false;
-  });
-  const [customMaterialE, setCustomMaterialE] = useState<number>(() => {
-    const saved = localStorage.getItem('facadecalc_project');
-    if (saved) {
-      try {
-        const data = JSON.parse(saved);
-        return data.customMaterialE ?? 200000;
-      } catch (e) { return 200000; }
-    }
-    return 200000;
-  });
-  const [customMaterialYield, setCustomMaterialYield] = useState<number>(() => {
-    const saved = localStorage.getItem('facadecalc_project');
-    if (saved) {
-      try {
-        const data = JSON.parse(saved);
-        return data.customMaterialYield ?? 200;
-      } catch (e) { return 200; }
-    }
-    return 200;
-  });
-  const [customMaterialPoisson, setCustomMaterialPoisson] = useState<number>(() => {
-    const saved = localStorage.getItem('facadecalc_project');
-    if (saved) {
-      try {
-        const data = JSON.parse(saved);
-        return data.customMaterialPoisson ?? 0.3;
-      } catch (e) { return 0.3; }
-    }
-    return 0.3;
-  });
-  const [customMaterialDensity, setCustomMaterialDensity] = useState<number>(() => {
-    const saved = localStorage.getItem('facadecalc_project');
-    if (saved) {
-      try {
-        const data = JSON.parse(saved);
-        return data.customMaterialDensity ?? 7850;
-      } catch (e) { return 7850; }
-    }
-    return 7850;
-  });
-  const [customMaterialName, setCustomMaterialName] = useState<string>(() => {
-    const saved = localStorage.getItem('facadecalc_project');
-    if (saved) {
-      try {
-        const data = JSON.parse(saved);
-        return data.customMaterialName ?? 'Custom Material';
-      } catch (e) { return 'Custom Material'; }
-    }
-    return 'Custom Material';
-  });
-
-  const activeMaterialProps = useMemo(() => {
-    if (isCustomOverride) {
-      return {
-        name: customMaterialName || 'Custom Material',
-        e: customMaterialE,
-        yield: customMaterialYield,
-        poisson: customMaterialPoisson,
-        density: customMaterialDensity,
-        category: 'Custom'
-      };
-    }
-    return MATERIALS[material] || MATERIALS.aluminum_6061_t6;
-  }, [material, isCustomOverride, customMaterialName, customMaterialE, customMaterialYield, customMaterialPoisson, customMaterialDensity]);
   const [sectionType, setSectionType] = useState<'solid' | 'hollow' | 'channel' | 'l-plate' | 'i-beam' | 't-section'>(() => {
     const saved = localStorage.getItem('facadecalc_project');
     if (saved) {
@@ -400,30 +314,29 @@ function App() {
     return 'Shanghai';
   });
 
-  // Loads State
   const [loads, setLoads] = useState<Load[]>(() => {
     const saved = localStorage.getItem('facadecalc_project');
     if (saved) {
       try {
         const data = JSON.parse(saved);
-        return data.loads ?? [{ id: '1', type: 'udl', category: 'dead', value: 0.5 }];
+        if (Array.isArray(data.loads) && data.loads.length > 0) return data.loads;
       } catch (e) { return [{ id: '1', type: 'udl', category: 'dead', value: 0.5 }]; }
     }
     return [{ id: '1', type: 'udl', category: 'dead', value: 0.5 }];
   });
 
-  // Combinations State
   const [combinations, setCombinations] = useState<Combination[]>(() => {
     const saved = localStorage.getItem('facadecalc_project');
     if (saved) {
       try {
         const data = JSON.parse(saved);
-        return data.combinations ?? DEFAULT_COMBINATIONS;
+        if (Array.isArray(data.combinations) && data.combinations.length > 0) return data.combinations;
       } catch (e) { return DEFAULT_COMBINATIONS; }
     }
     return DEFAULT_COMBINATIONS;
   });
-  const [activeCombinationId, setActiveCombinationId] = useState(() => {
+
+  const [activeCombinationId, setActiveCombinationId] = useState<string>(() => {
     const saved = localStorage.getItem('facadecalc_project');
     if (saved) {
       try {
@@ -440,6 +353,8 @@ function App() {
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(false);
   const [isCombinationManagerOpen, setIsCombinationManagerOpen] = useState(false);
   const [isLocationMapOpen, setIsLocationMapOpen] = useState(false);
+  const [activeSuggestLoadId, setActiveSuggestLoadId] = useState<string | null>(null);
+  const [suggestModalOpen, setSuggestModalOpen] = useState(false);
   const [showAllCodes, setShowAllCodes] = useState(false);
   const [showCalculusSteps, setShowCalculusSteps] = useState(false);
   const [calcStepOptions, setCalcStepOptions] = useState({
@@ -530,6 +445,13 @@ function App() {
   const [edgeDistance, setEdgeDistance] = useState(150);
   const [concreteGrade, setConcreteGrade] = useState(30);
 
+  const formatProjectTitleFromLocation = (loc: string) => {
+    const trimmed = loc.trim();
+    if (!trimmed) return 'Untitled Project';
+    const primaryPart = trimmed.split(/[,，]/)[0].trim();
+    return primaryPart ? `${primaryPart} Project` : 'Untitled Project';
+  };
+
   const [projectTitle, setProjectTitle] = useState(() => {
     const saved = localStorage.getItem('facadecalc_project');
     if (saved) {
@@ -549,6 +471,19 @@ function App() {
       } catch (e) { return 'Shanghai, China'; }
     }
     return 'Shanghai, China';
+  });
+  const [isTitleSyncedWithLocation, setIsTitleSyncedWithLocation] = useState(() => {
+    const saved = localStorage.getItem('facadecalc_project');
+    if (saved) {
+      try {
+        const data = JSON.parse(saved);
+        const loc = data.projectLocation ?? 'Shanghai, China';
+        const title = data.projectTitle ?? 'Shanghai Project';
+        const primary = loc.trim().split(/[,，]/)[0].trim();
+        return !title.trim() || title === `${primary} Project` || title.endsWith(' Project');
+      } catch (e) { return true; }
+    }
+    return true;
   });
   const [projectDescription, setProjectDescription] = useState(() => {
     const saved = localStorage.getItem('facadecalc_project');
@@ -670,12 +605,6 @@ function App() {
     calculationMode,
     length,
     material,
-    isCustomOverride,
-    customMaterialE,
-    customMaterialYield,
-    customMaterialPoisson,
-    customMaterialDensity,
-    customMaterialName,
     panelMaterialId,
     sealantMaterialId,
     bracketTypeId,
@@ -718,8 +647,15 @@ function App() {
 
   const applyState = (state: ProjectState) => {
     isHistoryAction.current = true;
+    prevLocationRef.current = state.projectLocation;
     setProjectTitle(state.projectTitle);
     setProjectLocation(state.projectLocation);
+    const autoTitle = formatProjectTitleFromLocation(state.projectLocation);
+    setIsTitleSyncedWithLocation(
+      !state.projectTitle.trim() ||
+      state.projectTitle === autoTitle ||
+      state.projectTitle.endsWith(' Project')
+    );
     setProjectDescription(state.projectDescription);
     setProjectDate(state.projectDate);
     setProjectTime(state.projectTime ?? new Date().toTimeString().split(' ')[0].slice(0, 5));
@@ -727,15 +663,9 @@ function App() {
     setCalculationMode(state.calculationMode ?? 'beam');
     setLength(state.length);
     setMaterial(state.material);
-    setIsCustomOverride(state.isCustomOverride ?? false);
-    setCustomMaterialE(state.customMaterialE ?? 200000);
-    setCustomMaterialYield(state.customMaterialYield ?? 200);
-    setCustomMaterialPoisson(state.customMaterialPoisson ?? 0.3);
-    setCustomMaterialDensity(state.customMaterialDensity ?? 7850);
-    setCustomMaterialName(state.customMaterialName ?? 'Custom Material');
     setPanelMaterialId(state.panelMaterialId ?? 'aluminum_solid');
     setSealantMaterialId(state.sealantMaterialId ?? 'silicone_structural');
-    setBracketTypeId(state.bracketTypeId as any);
+    setBracketTypeId((state.bracketTypeId as keyof typeof BRACKET_TYPES) ?? 'combined');
     setSectionType(state.sectionType);
     setWidth(state.width);
     setHeight(state.height);
@@ -830,10 +760,18 @@ function App() {
     seismicRegion, seismicCoeff, projectNotes
   ]);
 
-  // Auto-switch design code based on location (Multilingual Support)
+  // Auto-switch design code, seismic region, and project title based on location (Multilingual Support)
+  const prevLocationRef = React.useRef<string>(projectLocation);
   React.useEffect(() => {
+    if (prevLocationRef.current === projectLocation) return;
+    prevLocationRef.current = projectLocation;
+
+    if (isTitleSyncedWithLocation) {
+      setProjectTitle(formatProjectTitleFromLocation(projectLocation));
+    }
+
     if (!projectLocation) return;
-    
+
     const loc = projectLocation.toLowerCase().trim();
     let foundCode = '';
 
@@ -848,29 +786,32 @@ function App() {
 
     if (foundCode && foundCode !== selectedCodeId) {
       setSelectedCodeId(foundCode);
-      
-      // Optional: Inform user of auto-detection
       setNotification({
-        message: `Auto-detected location: ${projectLocation}. Applied ${foundCode} design standards.`,
+        message: `Auto-detected location: ${projectLocation}. Applied ${foundCode} design & seismic standards.`,
         type: 'success'
       });
       setTimeout(() => setNotification(null), 3000);
     }
 
-    // Seismic detection mapping
+    // Seismic detection mapping (prefer longest/most specific city or region match)
     let foundSeismic: keyof typeof SEISMIC_REGIONS | '' = '';
-    for (const city in LOCATION_SEISMIC_MAPPING) {
+    const sortedCities = Object.keys(LOCATION_SEISMIC_MAPPING).sort((a, b) => b.length - a.length);
+    for (const city of sortedCities) {
       if (loc.includes(city)) {
         foundSeismic = LOCATION_SEISMIC_MAPPING[city];
         break;
       }
     }
 
-    if (foundSeismic && foundSeismic !== seismicRegion) {
+    if (!foundSeismic && foundCode && CODE_SEISMIC_MAPPING[foundCode]) {
+      foundSeismic = CODE_SEISMIC_MAPPING[foundCode];
+    }
+
+    if (foundSeismic && SEISMIC_REGIONS[foundSeismic]) {
       setSeismicRegion(foundSeismic);
       setSeismicCoeff(SEISMIC_REGIONS[foundSeismic].coeff);
     }
-  }, [projectLocation, selectedCodeId, seismicRegion]);
+  }, [projectLocation, isTitleSyncedWithLocation]);
 
   // Keyboard shortcuts for Undo/Redo
   React.useEffect(() => {
@@ -1022,13 +963,13 @@ function App() {
 
   const beamProps: BeamProperties = useMemo(() => ({
     length,
-    elasticModulus: activeMaterialProps.e,
+    elasticModulus: MATERIALS[material]?.e ?? 70000,
     momentOfInertia: sectionProps.momentOfInertia,
     sectionModulus: sectionProps.sectionModulus,
-    yieldStrength: activeMaterialProps.yield,
+    yieldStrength: MATERIALS[material]?.yield ?? 160,
     safetyFactor,
     supportCondition,
-  }), [length, activeMaterialProps, sectionProps, safetyFactor, supportCondition]);
+  }), [length, material, sectionProps, safetyFactor, supportCondition]);
 
   const results = useMemo(() => {
     try {
@@ -1089,11 +1030,12 @@ function App() {
 
   const selfWeightPerUnit = useMemo(() => {
     const areaMm2 = sectionProps.area ?? 0;
-    const densityKgM3 = activeMaterialProps.density ?? 2700;
+    const mat = MATERIALS[material as keyof typeof MATERIALS] as any;
+    const densityKgM3 = mat?.density ?? 2700;
     // Area (mm2) * 1e-6 (m2) * Density (kg/m3) * 9.81 (N/kg) = N/m
     // Divide by 1000 to get N/mm
     return (areaMm2 * 1e-6 * densityKgM3 * 9.81) / 1000;
-  }, [sectionProps.area, activeMaterialProps]);
+  }, [sectionProps.area, material]);
 
   const totalDeadMagnitude = useMemo(() => {
     const appliedDead = loads
@@ -1117,8 +1059,13 @@ function App() {
 
   const applySeismicLoad = () => {
     // Seismic load as UDL: Fs = (Dead * Cs) / L
-    const seismicValue = (totalDeadMagnitude * seismicCoeff) / Math.max(1, length);
-    addLoad('udl', 'seismic', Number(seismicValue.toFixed(4)));
+    const seismicValue = Number(((totalDeadMagnitude * seismicCoeff) / Math.max(1, length)).toFixed(4));
+    const existingSeismic = loads.find(l => l.category === 'seismic' && l.type === 'udl');
+    if (existingSeismic) {
+      setLoads(loads.map(l => l.id === existingSeismic.id ? { ...l, value: seismicValue } : l));
+    } else {
+      addLoad('udl', 'seismic', seismicValue);
+    }
   };
 
   const removeLoad = (id: string) => {
@@ -1127,6 +1074,32 @@ function App() {
 
   const updateLoad = (id: string, updates: Partial<Load>) => {
     setLoads(loads.map(l => l.id === id ? { ...l, ...updates } : l));
+  };
+
+  const currentSuggestion = useMemo(() => {
+    if (!activeSuggestLoadId) return null;
+    return suggestOptimizedPointLoadPlacement(activeSuggestLoadId, beamProps, loads, activeCombination);
+  }, [activeSuggestLoadId, beamProps, loads, activeCombination]);
+
+  const midSpanDeflMagnitude = useMemo(() => {
+    if (!results.points || results.points.length === 0) return 0;
+    const midIdx = Math.floor(results.points.length / 2);
+    return Math.abs(toDisplay(results.points[midIdx]?.deflection ?? 0, 'length'));
+  }, [results.points, toDisplay]);
+
+  const handleOpenSuggestModal = (loadId: string) => {
+    setActiveSuggestLoadId(loadId);
+    setSuggestModalOpen(true);
+  };
+
+  const handleApplySuggestedPosition = (pos: number, reduction: number) => {
+    if (!activeSuggestLoadId) return;
+    const loadIdx = loads.findIndex(l => l.id === activeSuggestLoadId);
+    updateLoad(activeSuggestLoadId, { position: pos });
+    setNotification({
+      message: `Applied optimized placement for Point Load #${loadIdx + 1}: Moved to ${toDisplay(pos, 'length').toFixed(unitSystem === 'metric' ? 0 : 2)} ${u.length} (${reduction > 0 ? `${reduction.toFixed(1)}% mid-span deflection reduction` : 'optimized placement'})`,
+      type: 'success',
+    });
   };
 
   const exportToCSV = () => {
@@ -1573,7 +1546,7 @@ function App() {
         </div>
       )}
 
-      <main className={cn("flex-1 flex flex-col", view === 'calculator' ? "overflow-hidden" : "overflow-y-auto")}>
+      <main className="flex-1 flex flex-col">
         <AnimatePresence mode="wait">
           {view === 'home' && (
             <motion.div
@@ -1650,8 +1623,8 @@ function App() {
                 </div>
               </div>
 
-              <div className="mt-32 grid md:grid-cols-3 gap-8">
-                <div className="p-8 rounded-3xl bg-white border border-slate-100 shadow-sm hover:shadow-md transition-shadow">
+              <div className="mt-16 sm:mt-24 lg:mt-32 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5 sm:gap-8">
+                <div className="p-6 sm:p-8 rounded-3xl bg-white border border-slate-200/80 shadow-sm hover:shadow-md transition-shadow">
                   <div className="w-12 h-12 bg-blue-50 rounded-2xl flex items-center justify-center text-blue-600 mb-6">
                     <Box className="w-6 h-6" />
                   </div>
@@ -1660,7 +1633,7 @@ function App() {
                     Real-time 3D rendering of your beam sections and applied loads for better spatial understanding.
                   </p>
                 </div>
-                <div className="p-8 rounded-3xl bg-white border border-slate-100 shadow-sm hover:shadow-md transition-shadow">
+                <div className="p-6 sm:p-8 rounded-3xl bg-white border border-slate-200/80 shadow-sm hover:shadow-md transition-shadow">
                   <div className="w-12 h-12 bg-rose-50 rounded-2xl flex items-center justify-center text-rose-600 mb-6">
                     <Activity className="w-6 h-6" />
                   </div>
@@ -1669,7 +1642,7 @@ function App() {
                     Integrated seismic coefficient calculator supporting major international design codes.
                   </p>
                 </div>
-                <div className="p-8 rounded-3xl bg-white border border-slate-100 shadow-sm hover:shadow-md transition-shadow">
+                <div className="sm:col-span-2 lg:col-span-1 p-6 sm:p-8 rounded-3xl bg-white border border-slate-200/80 shadow-sm hover:shadow-md transition-shadow">
                   <div className="w-12 h-12 bg-green-50 rounded-2xl flex items-center justify-center text-green-600 mb-6">
                     <FileText className="w-6 h-6" />
                   </div>
@@ -1688,86 +1661,96 @@ function App() {
               initial={{ opacity: 0 }}
               animate={{ opacity: 1 }}
               exit={{ opacity: 0 }}
-              className="flex-1 flex flex-col min-h-0 print:block overflow-hidden"
+              className="flex-1 flex flex-col print:block"
             >
-              {/* Mobile View Toggle */}
+              {/* Mobile & Tablet View Toggle */}
               <div className="lg:hidden border-b bg-white px-4 py-2 flex items-center justify-center print:hidden">
-                <Tabs value={mobileTab} onValueChange={(v: any) => setMobileTab(v)} className="w-[200px]">
-                  <TabsList className="grid w-full grid-cols-2 h-8">
-                    <TabsTrigger value="inputs" className="text-[10px] font-bold">CONFIG</TabsTrigger>
-                    <TabsTrigger value="results" className="text-[10px] font-bold text-center flex items-center gap-1.5 justify-center">
+                <Tabs value={mobileTab} onValueChange={(v: any) => setMobileTab(v)} className="w-full max-w-[260px]">
+                  <TabsList className="grid w-full grid-cols-2 h-9">
+                    <TabsTrigger value="inputs" className="text-[11px] font-bold">CONFIG</TabsTrigger>
+                    <TabsTrigger value="results" className="text-[11px] font-bold text-center flex items-center gap-1.5 justify-center">
                       RESULT
                       <div className={cn(
                         "w-2 h-2 rounded-full",
-                        results.summary.status === 'pass' ? "bg-green-500" : "bg-red-500 animate-pulse"
+                        results.summary.status === 'pass' ? "bg-emerald-500" : "bg-red-500"
                       )} />
                     </TabsTrigger>
                   </TabsList>
                 </Tabs>
               </div>
 
-              <div className="flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-12 gap-0 print:block overflow-hidden bg-white">
+              <div className="flex-1 grid grid-cols-1 lg:grid-cols-12 gap-0 print:block bg-white max-w-[1920px] w-full mx-auto">
                 {/* Left Column: Inputs */}
                 <div className={cn(
-                  "lg:col-span-4 xl:col-span-3 h-full overflow-y-auto p-4 sm:p-5 border-r border-slate-200 bg-slate-50/20 no-scrollbar print:hidden shadow-[inset_-1px_0_0_0_rgba(0,0,0,0.03)]",
+                  "p-3.5 sm:p-5 border-b border-slate-200 bg-slate-50/40 no-scrollbar print:hidden",
+                  isBiViewMode
+                    ? "lg:col-span-12"
+                    : "lg:col-span-4 xl:col-span-3 lg:sticky lg:top-16 lg:max-h-[calc(100vh-4rem)] lg:overflow-y-auto lg:border-b-0 lg:border-r",
                   mobileTab !== 'inputs' && "hidden lg:block"
                 )}>
-                  <div className="flex flex-col gap-5">
+                  <div className={cn(
+                    "grid gap-4 lg:gap-5 items-start",
+                    isBiViewMode
+                      ? "grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4"
+                      : "grid-cols-1 md:grid-cols-2 lg:grid-cols-1"
+                  )}>
                     {/* Analysis Mode Switch */}
-                    <div className="bg-white p-1 rounded-2xl border border-slate-200 shadow-sm relative overflow-hidden group">
-                      <div className="absolute top-0 left-0 w-1 h-full bg-blue-600 opacity-0 group-hover:opacity-100 transition-opacity" />
+                    <div className={cn(
+                      "md:col-span-2 bg-white p-1.5 rounded-2xl border border-slate-200 shadow-xs",
+                      isBiViewMode ? "lg:col-span-3 xl:col-span-4" : "lg:col-span-1"
+                    )}>
                       <Tabs value={calculationMode} onValueChange={(v: any) => {
                         setCalculationMode(v);
                       }} className="w-full">
-                        <TabsList className="grid w-full grid-cols-5 h-10 p-1 bg-slate-100/50 rounded-xl border-none">
+                        <TabsList className="grid w-full grid-cols-5 h-auto p-1 bg-slate-100/70 rounded-xl border-none gap-1">
                           <TabsTrigger 
                             value="beam" 
                             className={cn(
-                              "text-[9px] font-black uppercase tracking-tight data-[state=active]:bg-white data-[state=active]:text-blue-600 data-[state=active]:shadow-sm rounded-lg transition-all duration-300 flex items-center justify-center gap-1.5 px-2",
+                              "text-[9px] font-black uppercase tracking-tight data-[state=active]:bg-white data-[state=active]:text-blue-600 data-[state=active]:shadow-xs rounded-lg transition-all duration-200 flex flex-col sm:flex-row lg:flex-col 2xl:flex-row items-center justify-center gap-1 py-1.5 px-1 min-h-[44px] sm:min-h-[38px] lg:min-h-[44px] 2xl:min-h-[38px]",
                               results?.summary?.status === 'fail' && "text-red-500 data-[state=active]:text-red-500"
                             )}
                           >
-                            <Box className="w-3.5 h-3.5" />
+                            <Box className="w-3.5 h-3.5 shrink-0" />
                             <span>Beam</span>
                           </TabsTrigger>
                           <TabsTrigger 
                             value="panel" 
                             className={cn(
-                              "text-[9px] font-black uppercase tracking-tight data-[state=active]:bg-white data-[state=active]:text-emerald-600 data-[state=active]:shadow-sm rounded-lg transition-all duration-300 flex items-center justify-center gap-1.5 px-2",
+                              "text-[9px] font-black uppercase tracking-tight data-[state=active]:bg-white data-[state=active]:text-emerald-600 data-[state=active]:shadow-xs rounded-lg transition-all duration-200 flex flex-col sm:flex-row lg:flex-col 2xl:flex-row items-center justify-center gap-1 py-1.5 px-1 min-h-[44px] sm:min-h-[38px] lg:min-h-[44px] 2xl:min-h-[38px]",
                               panelResults?.summary?.status === 'fail' && "text-red-500 data-[state=active]:text-red-500"
                             )}
                           >
-                            <Square className="w-3.5 h-3.5" />
+                            <Square className="w-3.5 h-3.5 shrink-0" />
                             <span>Panel</span>
                           </TabsTrigger>
                           <TabsTrigger 
                             value="sealant" 
                             className={cn(
-                              "text-[9px] font-black uppercase tracking-tight data-[state=active]:bg-white data-[state=active]:text-sky-600 data-[state=active]:shadow-sm rounded-lg transition-all duration-300 flex items-center justify-center gap-1.5 px-2",
+                              "text-[9px] font-black uppercase tracking-tight data-[state=active]:bg-white data-[state=active]:text-sky-600 data-[state=active]:shadow-xs rounded-lg transition-all duration-200 flex flex-col sm:flex-row lg:flex-col 2xl:flex-row items-center justify-center gap-1 py-1.5 px-1 min-h-[44px] sm:min-h-[38px] lg:min-h-[44px] 2xl:min-h-[38px]",
                               sealantResults?.status === 'fail' && "text-red-500 data-[state=active]:text-red-500"
                             )}
                           >
-                            <Droplet className="w-3.5 h-3.5" />
+                            <Droplet className="w-3.5 h-3.5 shrink-0" />
                             <span>Seal</span>
                           </TabsTrigger>
                           <TabsTrigger 
                             value="bracket" 
                             className={cn(
-                              "text-[9px] font-black uppercase tracking-tight data-[state=active]:bg-white data-[state=active]:text-rose-600 data-[state=active]:shadow-sm rounded-lg transition-all duration-300 flex items-center justify-center gap-1.5 px-2",
+                              "text-[9px] font-black uppercase tracking-tight data-[state=active]:bg-white data-[state=active]:text-rose-600 data-[state=active]:shadow-xs rounded-lg transition-all duration-200 flex flex-col sm:flex-row lg:flex-col 2xl:flex-row items-center justify-center gap-1 py-1.5 px-1 min-h-[44px] sm:min-h-[38px] lg:min-h-[44px] 2xl:min-h-[38px]",
                               bracketResults?.status === 'fail' && "text-red-500 data-[state=active]:text-red-500"
                             )}
                           >
-                            <Link className="w-3.5 h-3.5" />
+                            <Link className="w-3.5 h-3.5 shrink-0" />
                             <span>Brkt</span>
                           </TabsTrigger>
                           <TabsTrigger 
                             value="cast-in-embed" 
                             className={cn(
-                              "text-[9px] font-black uppercase tracking-tight data-[state=active]:bg-white data-[state=active]:text-amber-600 data-[state=active]:shadow-sm rounded-lg transition-all duration-300 flex items-center justify-center gap-1.5 px-2",
+                              "text-[9px] font-black uppercase tracking-tight data-[state=active]:bg-white data-[state=active]:text-amber-600 data-[state=active]:shadow-xs rounded-lg transition-all duration-200 flex flex-col sm:flex-row lg:flex-col 2xl:flex-row items-center justify-center gap-1 py-1.5 px-1 min-h-[44px] sm:min-h-[38px] lg:min-h-[44px] 2xl:min-h-[38px]",
                               castInResults?.status === 'fail' && "text-red-500 data-[state=active]:text-red-500"
                             )}
                           >
-                            <Layers className="w-3.5 h-3.5" />
+                            <Layers className="w-3.5 h-3.5 shrink-0" />
                             <span>Embed</span>
                           </TabsTrigger>
                         </TabsList>
@@ -1784,11 +1767,38 @@ function App() {
                   </CardHeader>
                   <CardContent className="p-3 sm:p-4 space-y-3">
                     <div className="grid gap-1.5">
-                      <Label htmlFor="proj-title" className="text-[10px] uppercase font-bold text-slate-400">Project Title</Label>
+                      <div className="flex items-center justify-between gap-2">
+                        <Label htmlFor="proj-title" className="text-[10px] uppercase font-bold text-slate-400">Project Title</Label>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const nextSynced = !isTitleSyncedWithLocation;
+                            setIsTitleSyncedWithLocation(nextSynced);
+                            if (nextSynced) {
+                              setProjectTitle(formatProjectTitleFromLocation(projectLocation));
+                            }
+                          }}
+                          className={cn(
+                            "text-[9px] font-bold px-1.5 py-0.5 rounded border transition-colors flex items-center gap-1",
+                            isTitleSyncedWithLocation
+                              ? "bg-blue-50 text-blue-600 border-blue-200 hover:bg-blue-100"
+                              : "bg-slate-50 text-slate-500 border-slate-200 hover:bg-blue-50 hover:text-blue-600 hover:border-blue-200"
+                          )}
+                          title={isTitleSyncedWithLocation ? "Auto-updating from Location (click to customize manually)" : "Click to sync Project Title with Location"}
+                        >
+                          <Link className="w-2.5 h-2.5" />
+                          {isTitleSyncedWithLocation ? "Follows Location" : "Sync to Location"}
+                        </button>
+                      </div>
                       <Input 
                         id="proj-title"
                         value={projectTitle}
-                        onChange={(e) => setProjectTitle(e.target.value)}
+                        onChange={(e) => {
+                          const val = e.target.value;
+                          setProjectTitle(val);
+                          const autoTitle = formatProjectTitleFromLocation(projectLocation);
+                          setIsTitleSyncedWithLocation(!val.trim() || val === autoTitle);
+                        }}
                         placeholder="Enter project name..."
                         className="bg-white h-8 text-sm"
                       />
@@ -1809,14 +1819,21 @@ function App() {
                           </TooltipProvider>
                         </div>
                         <Dialog open={isLocationMapOpen} onOpenChange={setIsLocationMapOpen}>
-                          <DialogTrigger render={<Button variant="ghost" className="h-4 px-1 text-[9px] text-blue-500 font-black flex items-center gap-1 hover:bg-blue-50" />}>
-                            <Globe className="w-2.5 h-2.5" />
+                          <DialogTrigger render={<Button variant="ghost" className="h-6 px-2 text-[10px] text-blue-600 font-bold flex items-center gap-1 hover:bg-blue-50 rounded-md" />}>
+                            <Globe className="w-3 h-3" />
                             KEY MAP
                           </DialogTrigger>
-                          <KeyMapDialog onSelect={(loc) => {
-                            setProjectLocation(loc);
-                            setIsLocationMapOpen(false);
-                          }} />
+                          <KeyMapDialog
+                            currentLocation={projectLocation}
+                            onSelect={(loc) => {
+                              setProjectLocation(loc);
+                              if (isTitleSyncedWithLocation || !projectTitle.trim() || projectTitle.endsWith(' Project')) {
+                                setIsTitleSyncedWithLocation(true);
+                                setProjectTitle(formatProjectTitleFromLocation(loc));
+                              }
+                              setIsLocationMapOpen(false);
+                            }}
+                          />
                         </Dialog>
                       </div>
                       <div className="relative">
@@ -1957,6 +1974,11 @@ function App() {
                                 )}
                                 onClick={() => {
                                   setSelectedCodeId(item.country);
+                                  const mappedSeismic = CODE_SEISMIC_MAPPING[item.country];
+                                  if (mappedSeismic && SEISMIC_REGIONS[mappedSeismic]) {
+                                    setSeismicRegion(mappedSeismic);
+                                    setSeismicCoeff(SEISMIC_REGIONS[mappedSeismic].coeff);
+                                  }
                                   setShowAllCodes(false);
                                 }}
                               >
@@ -2007,12 +2029,12 @@ function App() {
                   }}
                 />
 
-                {/* Active Combination Selector for Mobile/Quick Access */}
-                <Card className="shadow-sm border-slate-200 lg:hidden overflow-hidden">
+                {/* Active Combination Selector for Mobile/Tablet Quick Access */}
+                <Card className="shadow-sm border-slate-200 md:col-span-2 lg:hidden overflow-hidden">
                   <CardContent className="p-3">
                     <Label className="text-[10px] font-bold uppercase text-slate-400 mb-1.5 block">{t.activeCase}</Label>
                     <Select value={activeCombinationId} onValueChange={setActiveCombinationId}>
-                      <SelectTrigger className="h-8 text-xs">
+                      <SelectTrigger className="h-9 text-xs">
                         <SelectValue />
                       </SelectTrigger>
                       <SelectContent>
@@ -2408,14 +2430,14 @@ function App() {
                             />
                           </div>
                         </div>
-                        <div className="grid grid-cols-3 gap-2">
+                        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-1 xl:grid-cols-2 gap-3">
                           <div className="grid gap-1.5">
                             <Label className="text-[10px] uppercase font-bold text-slate-400">B (mm)</Label>
                             <NumericInputWithControls 
                               value={bracketWidth} 
                               min={20} 
                               max={1000}
-                              step={5}
+                              step={5} 
                               precision={0}
                               onChange={setBracketWidth} 
                             />
@@ -2426,7 +2448,7 @@ function App() {
                               value={bracketThickness} 
                               min={1} 
                               max={60}
-                              step={1}
+                              step={1} 
                               precision={0}
                               onChange={setBracketThickness} 
                             />
@@ -2442,17 +2464,17 @@ function App() {
                               onChange={setBoltCount} 
                             />
                           </div>
-                        </div>
-                        <div className="grid gap-1.5">
-                          <Label className="text-[10px] uppercase font-bold text-slate-400">Bolt Diameter (mm)</Label>
-                          <NumericInputWithControls 
-                            value={boltDiameter} 
-                            min={6} 
-                            max={48}
-                            step={2} 
-                            precision={0}
-                            onChange={setBoltDiameter} 
-                          />
+                          <div className="grid gap-1.5">
+                            <Label className="text-[10px] uppercase font-bold text-slate-400">Bolt Diameter (mm)</Label>
+                            <NumericInputWithControls 
+                              value={boltDiameter} 
+                              min={6} 
+                              max={48}
+                              step={2} 
+                              precision={0}
+                              onChange={setBoltDiameter} 
+                            />
+                          </div>
                         </div>
                       </div>
                     )}
@@ -2497,148 +2519,37 @@ function App() {
                       </div>
                     )}
                     
-                    <div className="space-y-4">
-                      <div className="grid gap-1.5">
-                        <Label className="text-[10px] uppercase font-bold text-slate-400">{calculationMode === 'beam' ? t.material : (calculationMode === 'panel' ? t.skinMaterial : 'Structure Material')}</Label>
-                        {calculationMode === 'beam' ? (
-                          <Select value={material} onValueChange={(v: any) => {
-                            setMaterial(v);
-                            const selected = MATERIALS[v as keyof typeof MATERIALS];
-                            if (selected) {
-                              setCustomMaterialName(selected.name);
-                              setCustomMaterialE(selected.e);
-                              setCustomMaterialYield(selected.yield);
-                              setCustomMaterialPoisson(selected.poisson ?? 0.3);
-                              setCustomMaterialDensity(selected.density ?? 2700);
-                            }
-                          }}>
-                            <SelectTrigger className="bg-white h-8 text-xs">
-                              <SelectValue />
-                            </SelectTrigger>
-                            <SelectContent>
-                              {Array.from(new Set(Object.values(MATERIALS).map(m => m.category))).map(category => (
-                                <SelectGroup key={category}>
-                                  <SelectLabel className="text-blue-600 font-bold px-2 py-1 text-[9px] uppercase tracking-wider bg-blue-50/50">{category}</SelectLabel>
-                                  {Object.entries(MATERIALS)
-                                    .filter(([_, m]) => m.category === category)
-                                    .map(([key, m]) => (
-                                      <SelectItem key={key} value={key} className="text-xs">{m.name}</SelectItem>
-                                    ))}
-                                </SelectGroup>
-                              ))}
-                            </SelectContent>
-                          </Select>
-                        ) : (
-                          <Select value={panelMaterialId} onValueChange={(v: any) => setPanelMaterialId(v)}>
-                            <SelectTrigger className="bg-white h-8 text-xs">
-                              <SelectValue />
-                            </SelectTrigger>
-                            <SelectContent>
-                              {Object.entries(PANEL_MATERIALS).map(([key, m]) => (
-                                <SelectItem key={key} value={key} className="text-xs">{m.name}</SelectItem>
-                              ))}
-                            </SelectContent>
-                          </Select>
-                        )}
-                      </div>
-
-                      {calculationMode === 'beam' && (
-                        <div className="border border-slate-200/80 rounded-xl p-3 bg-slate-50/30 space-y-3 transition-all duration-200">
-                          <div className="flex items-center justify-between">
-                            <div className="flex items-center gap-1.5">
-                              <span className="text-[11px] font-bold text-slate-700">Custom Modifiers</span>
-                              <Tooltip>
-                                <TooltipTrigger className="text-slate-400 hover:text-slate-600 cursor-help bg-transparent border-none p-0 flex items-center">
-                                  <HelpCircle className="w-3 h-3" />
-                                </TooltipTrigger>
-                                <TooltipContent className="max-w-[220px] text-[10px] p-2 leading-relaxed">
-                                  Enable this toggle to manually edit details like young's modulus, yield stress, density, and Poisson's factor.
-                                </TooltipContent>
-                              </Tooltip>
-                            </div>
-                            <button
-                              type="button"
-                              onClick={() => setIsCustomOverride(!isCustomOverride)}
-                              className={cn(
-                                "relative inline-flex h-4 w-8 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none",
-                                isCustomOverride ? "bg-blue-600" : "bg-slate-200"
-                              )}
-                            >
-                              <span
-                                className={cn(
-                                  "pointer-events-none inline-block h-3 w-3 transform rounded-full bg-white shadow ring-0 transition duration-200 ease-in-out",
-                                  isCustomOverride ? "translate-x-4" : "translate-x-0"
-                                )}
-                              />
-                            </button>
-                          </div>
-
-                          {isCustomOverride && (
-                            <div className="space-y-3 pt-2.5 border-t border-slate-200/50 animate-in fade-in slide-in-from-top-1 duration-200">
-                              <div className="grid gap-1">
-                                <Label className="text-[9px] font-bold text-slate-400 uppercase">Interactive Override Name</Label>
-                                <input
-                                  type="text"
-                                  className="bg-white border text-slate-700 rounded h-7 px-2 text-xs focus:ring-1 focus:ring-blue-500 w-full"
-                                  value={customMaterialName}
-                                  onChange={(e) => setCustomMaterialName(e.target.value)}
-                                  placeholder="Custom Grade"
-                                />
-                              </div>
-
-                              <div className="grid grid-cols-2 gap-2">
-                                <div className="grid gap-1">
-                                  <Label className="text-[9px] font-bold text-slate-400 uppercase">Modulus E ({u.stress})</Label>
-                                  <input
-                                    type="number"
-                                    className="bg-white border text-slate-700 rounded h-7 px-2 text-xs focus:ring-1 focus:ring-blue-500 w-full font-mono font-medium"
-                                    value={toDisplay(customMaterialE, 'stress')}
-                                    onChange={(e) => {
-                                      const val = parseFloat(e.target.value) || 0;
-                                      setCustomMaterialE(fromDisplay(val, 'stress'));
-                                    }}
-                                  />
-                                </div>
-                                <div className="grid gap-1">
-                                  <Label className="text-[9px] font-bold text-slate-400 uppercase">Yield fy ({u.stress})</Label>
-                                  <input
-                                    type="number"
-                                    className="bg-white border text-slate-700 rounded h-7 px-2 text-xs focus:ring-1 focus:ring-blue-500 w-full font-mono font-medium"
-                                    value={toDisplay(customMaterialYield, 'stress')}
-                                    onChange={(e) => {
-                                      const val = parseFloat(e.target.value) || 0;
-                                      setCustomMaterialYield(fromDisplay(val, 'stress'));
-                                    }}
-                                  />
-                                </div>
-                              </div>
-
-                              <div className="grid grid-cols-2 gap-2">
-                                <div className="grid gap-1">
-                                  <Label className="text-[9px] font-bold text-slate-400 uppercase">Poisson Ratio (ν)</Label>
-                                  <input
-                                    type="number"
-                                    step="0.01"
-                                    min="0"
-                                    max="0.5"
-                                    className="bg-white border text-slate-700 rounded h-7 px-2 text-xs focus:ring-1 focus:ring-blue-500 w-full font-mono font-medium"
-                                    value={customMaterialPoisson}
-                                    onChange={(e) => setCustomMaterialPoisson(parseFloat(e.target.value) || 0.3)}
-                                  />
-                                </div>
-                                <div className="grid gap-1">
-                                  <Label className="text-[9px] font-bold text-slate-400 uppercase">Density ρ (kg/m³)</Label>
-                                  <input
-                                    type="number"
-                                    className="bg-white border text-slate-700 rounded h-7 px-2 text-xs focus:ring-1 focus:ring-blue-500 w-full font-mono font-medium"
-                                    value={customMaterialDensity}
-                                    onChange={(e) => setCustomMaterialDensity(parseInt(e.target.value) || 7850)}
-                                  />
-                                </div>
-                              </div>
-                            </div>
-                          )}
-                        </div>
+                    <div className="grid gap-1.5">
+                      <Label className="text-[10px] uppercase font-bold text-slate-400">{calculationMode === 'beam' ? t.material : (calculationMode === 'panel' ? t.skinMaterial : 'Structure Material')}</Label>
+                      {calculationMode === 'beam' ? (
+                        <Select value={material} onValueChange={(v: any) => setMaterial(v)}>
+                          <SelectTrigger className="bg-white h-8 text-sm">
+                            <SelectValue />
+                          </SelectTrigger>
+                          <SelectContent>
+                            {Array.from(new Set(Object.values(MATERIALS).map(m => m.category))).map(category => (
+                              <SelectGroup key={category}>
+                                <SelectLabel className="text-blue-600 font-bold px-2 py-1.5 text-[10px] uppercase tracking-wider bg-blue-50/50">{category}</SelectLabel>
+                                {Object.entries(MATERIALS)
+                                  .filter(([_, m]) => m.category === category)
+                                  .map(([key, m]) => (
+                                    <SelectItem key={key} value={key} className="text-xs">{m.name}</SelectItem>
+                                  ))}
+                              </SelectGroup>
+                            ))}
+                          </SelectContent>
+                        </Select>
+                      ) : (
+                        <Select value={panelMaterialId} onValueChange={(v: any) => setPanelMaterialId(v)}>
+                          <SelectTrigger className="bg-white h-8 text-sm">
+                            <SelectValue />
+                          </SelectTrigger>
+                          <SelectContent>
+                            {Object.entries(PANEL_MATERIALS).map(([key, m]) => (
+                              <SelectItem key={key} value={key} className="text-xs">{m.name}</SelectItem>
+                            ))}
+                          </SelectContent>
+                        </Select>
                       )}
                     </div>
 
@@ -2659,210 +2570,19 @@ function App() {
                       {calculationMode === 'beam' && (
                         <div className="grid gap-1.5">
                           <Label className="text-[10px] uppercase font-bold text-slate-400">{t.supportCondition}</Label>
-                          {(() => {
-                            const supportDetails = {
-                              simply_supported: {
-                                label: t.simplySupported,
-                                desc: lang === 'zh'
-                                  ? '简支梁悬挂：两端铰接支持。允许端部自由转动但阻止位移。经典且最常用的受力边界。'
-                                  : lang === 'th'
-                                  ? 'รองรับแบบหมุนเฉย (Simply Supported) - ยึดหมุนและลูกกลิ้ง ปล่อยให้เกิดการหมุนตัวได้เสรี'
-                                  : lang === 'ms'
-                                  ? 'Sokongan Mudah: Sendi pin pada satu hujung, roller pada hujung lagi. Membenarkan putaran.'
-                                  : 'Simply Supported: Pinned hinge at one end, roller support at the other end. Prevents displacement, allows rotation.',
-                                formula: 'M_max = wL² / 8, Δ_max = 5wL⁴ / 384EI',
-                                svg: (
-                                  <svg className="w-14 h-6 text-current transition-colors" viewBox="0 0 60 20" fill="none" stroke="currentColor" strokeWidth="1.5">
-                                    <line x1="8" y1="10" x2="52" y2="10" />
-                                    {/* Pinned support Left */}
-                                    <polygon points="12,10 9,15 15,15" fill="none" />
-                                    <line x1="7" y1="16" x2="17" y2="16" strokeWidth="1" />
-                                    {/* Roller support Right */}
-                                    <polygon points="48,10 45,15 51,15" fill="none" />
-                                    <circle cx="48" cy="17" r="1" fill="currentColor" stroke="none" />
-                                    <line x1="43" y1="18" x2="53" y2="18" strokeWidth="1" />
-                                  </svg>
-                                )
-                              },
-                              cantilever: {
-                                label: t.cantilever,
-                                desc: lang === 'zh'
-                                  ? '悬臂梁支持：一端完全固定刚性硬质连接，另一端悬空自由。端部弯矩和剪力最大。'
-                                  : lang === 'th'
-                                  ? 'คานยื่น (Cantilever) - ปลายด้านหนึ่งยึดแน่นกับผนังแข็งแรง อีกฝั่งลอยอิสระเหมาะสำหรับระเบียง'
-                                  : lang === 'ms'
-                                  ? 'Cantilever: Dipasang tegar sepenuhnya di satu hujung, satu hujung lagi bebas terapung.'
-                                  : 'Cantilever: Rigidly fixed support at one end, completely free at the other. Heavy root moments.',
-                                formula: 'M_max = wL² / 2, Δ_max = wL⁴ / 8EI',
-                                svg: (
-                                  <svg className="w-14 h-6 text-current transition-colors" viewBox="0 0 60 20" fill="none" stroke="currentColor" strokeWidth="1.5">
-                                    {/* Fixed wall */}
-                                    <line x1="10" y1="4" x2="10" y2="16" strokeWidth="2.5" />
-                                    <line x1="7" y1="6" x2="10" y2="3" strokeWidth="1" />
-                                    <line x1="7" y1="10" x2="10" y2="7" strokeWidth="1" />
-                                    <line x1="7" y1="14" x2="10" y2="11" strokeWidth="1" />
-                                    {/* Beam */}
-                                    <line x1="10" y1="10" x2="50" y2="10" />
-                                  </svg>
-                                )
-                              },
-                              propped_cantilever: {
-                                label: t.proppedCantilever,
-                                desc: lang === 'zh'
-                                  ? '支承悬臂梁：一端刚性固定，另一端简支（滚轴/销点式受力端），显着限制位移。'
-                                  : lang === 'th'
-                                  ? 'คานยื่นแบบมีค้ำยัน - ฝั่งหนึ่งยึดแน่นอย่างแข็งแรง อีกฝั่งจุดเชื่อมต่อรองด้วยลูกกลิ้ง'
-                                  : lang === 'ms'
-                                  ? 'Propped Cantilever: Satu hujung disokong tegar, hujung bertentangan disokong boleh laras.'
-                                  : 'Propped Cantilever: Rigidly fixed support at one end, simply supported (roller/pin) at the other.',
-                                formula: 'M_max = wL² / 8, Δ_max = wL⁴ / 185EI',
-                                svg: (
-                                  <svg className="w-14 h-6 text-current transition-colors" viewBox="0 0 60 20" fill="none" stroke="currentColor" strokeWidth="1.5">
-                                    {/* Fixed wall Left */}
-                                    <line x1="10" y1="4" x2="10" y2="16" strokeWidth="2.5" />
-                                    <line x1="7" y1="6" x2="10" y2="3" strokeWidth="1" />
-                                    <line x1="7" y1="10" x2="10" y2="7" strokeWidth="1" />
-                                    <line x1="7" y1="14" x2="10" y2="11" strokeWidth="1" />
-                                    {/* Beam */}
-                                    <line x1="10" y1="10" x2="48" y2="10" />
-                                    {/* Roller support right */}
-                                    <polygon points="48,10 45,15 51,15" fill="none" />
-                                    <line x1="43" y1="16" x2="53" y2="16" strokeWidth="1" />
-                                  </svg>
-                                )
-                              },
-                              fixed_fixed: {
-                                label: t.fixedFixed,
-                                desc: lang === 'zh'
-                                  ? '双端固定：两端完全固结，限制纵/横向位移及所有平面转动。跨中挠度极低。'
-                                  : lang === 'th'
-                                  ? 'ยึดแน่นสองข้าง (Fixed-Fixed) - ปลายคานทั้งสองข้างถูกยึดหลอมเป็นส่วนเดียวกัน ป้องกันการหมุนตัว'
-                                  : lang === 'ms'
-                                  ? 'Tetap-Tetap: Kedua-dua hujung dipasang mati. Penjimatan pesat terhadap lenturan tork.'
-                                  : 'Fixed-Fixed: Both ends rigidly fixed. Heavily resists joint rotation and structural deflections.',
-                                formula: 'M_max = wL² / 12, Δ_max = wL⁴ / 384EI',
-                                svg: (
-                                  <svg className="w-14 h-6 text-current transition-colors" viewBox="0 0 60 20" fill="none" stroke="currentColor" strokeWidth="1.5">
-                                    {/* Fixed wall Left */}
-                                    <line x1="10" y1="4" x2="10" y2="16" strokeWidth="2.5" />
-                                    <line x1="7" y1="6" x2="10" y2="3" strokeWidth="1" />
-                                    <line x1="7" y1="10" x2="10" y2="7" strokeWidth="1" />
-                                    <line x1="7" y1="14" x2="10" y2="11" strokeWidth="1" />
-                                    {/* Beam */}
-                                    <line x1="10" y1="10" x2="50" y2="10" />
-                                    {/* Fixed wall Right */}
-                                    <line x1="50" y1="4" x2="50" y2="16" strokeWidth="2.5" />
-                                    <line x1="50" y1="7" x2="53" y2="4" strokeWidth="1" />
-                                    <line x1="50" y1="11" x2="53" y2="8" strokeWidth="1" />
-                                    <line x1="50" y1="15" x2="53" y2="12" strokeWidth="1" />
-                                  </svg>
-                                )
-                              },
-                              fixed_pinned: {
-                                label: t.fixedPinned,
-                                desc: lang === 'zh'
-                                  ? '固定-铰支：一端完全刚接，另一端铰折支持（阻止端部纵横位移但可转弯）。'
-                                  : lang === 'th'
-                                  ? 'ยึดแน่นฝั่งหนึ่งกับจุดหมุน - ยึดแข็งเกร็งปลายซ้าย และเชื่อมกับข้อแกนหมุนปักดินในปลายขวา'
-                                  : lang === 'ms'
-                                  ? 'Tetap-Pin: Satu hujung bersokongan tetap mati, satu lagi berpagut sendi engsel.'
-                                  : 'Fixed-Pinned: Rigidly fixed joint at left boundary, and pinned hinge joint at the right boundary.',
-                                formula: 'M_max = 9wL² / 128, Δ_max = wL⁴ / 185EI',
-                                svg: (
-                                  <svg className="w-14 h-6 text-current transition-colors" viewBox="0 0 60 20" fill="none" stroke="currentColor" strokeWidth="1.5">
-                                    {/* Fixed wall Left */}
-                                    <line x1="10" y1="4" x2="10" y2="16" strokeWidth="2.5" />
-                                    <line x1="7" y1="6" x2="10" y2="3" strokeWidth="1" />
-                                    <line x1="7" y1="10" x2="10" y2="7" strokeWidth="1" />
-                                    <line x1="7" y1="14" x2="10" y2="11" strokeWidth="1" />
-                                    {/* Beam */}
-                                    <line x1="10" y1="10" x2="48" y2="10" />
-                                    {/* Pinned support Right */}
-                                    <polygon points="48,10 45,15 51,15" fill="none" />
-                                    <circle cx="48" cy="10" r="1" fill="currentColor" stroke="none" />
-                                    <line x1="42" y1="16" x2="54" y2="16" strokeWidth="1.5" />
-                                  </svg>
-                                )
-                              },
-                              continuous: {
-                                label: t.continuous,
-                                desc: lang === 'zh'
-                                  ? '多跨连续梁支撑：中继支撑设计，支持多点受力划分与弹性中间间距设定。'
-                                  : lang === 'th'
-                                  ? 'คานต่อเนื่อง (Continuous) - แนวคานต่อเชื่อมผ่านหลายสุมหัวเสารองรับ สามารถบวกจุดสนับสนุนพิกัดได้'
-                                  : lang === 'ms'
-                                  ? 'Rasuk Berterusan: Rentang berlapis bersambung melangkaui beberapa kedudukan tiang sokong.'
-                                  : 'Continuous Beam: Beam continuing dynamically over multiple spans. Highly redundant statically.',
-                                formula: 'Continuous Span Moment Distribution Method',
-                                svg: (
-                                  <svg className="w-14 h-6 text-current transition-colors" viewBox="0 0 60 20" fill="none" stroke="currentColor" strokeWidth="1.5">
-                                    <line x1="8" y1="10" x2="52" y2="10" />
-                                    {/* Left support */}
-                                    <polygon points="12,10 9,15 15,15" fill="none" />
-                                    {/* Middle support */}
-                                    <polygon points="30,10 27,15 33,15" fill="none" />
-                                    {/* Right support */}
-                                    <polygon points="48,10 45,15 51,15" fill="none" />
-                                    <line x1="5" y1="16" x2="55" y2="16" strokeWidth="1" />
-                                  </svg>
-                                )
-                              }
-                            };
-
-                            return (
-                              <div className="grid grid-cols-2 md:grid-cols-3 gap-2 mt-1">
-                                {Object.entries(supportDetails).map(([key, details], idx) => {
-                                  const isSelected = supportCondition === key;
-                                  return (
-                                    <TooltipProvider key={key}>
-                                      <Tooltip>
-                                        <TooltipTrigger render={
-                                          <button
-                                            id={`base-ui-_r_${(28 + idx).toString(16)}`}
-                                            type="button"
-                                            onClick={() => setSupportCondition(key as any)}
-                                            className={cn(
-                                              "flex flex-col items-center justify-between p-2.5 rounded-xl border text-center transition-all duration-200 outline-none select-none h-24 hover:-translate-y-[1px] w-full",
-                                              isSelected 
-                                                ? "bg-blue-50/70 border-blue-500 text-blue-700 shadow-sm ring-1 ring-blue-500/25" 
-                                                : "bg-white border-slate-200 text-slate-700 hover:border-slate-300 hover:bg-slate-50/50"
-                                            )}
-                                          >
-                                            {/* Micro Diagram */}
-                                            <div className={cn(
-                                              "flex items-center justify-center p-1 w-full h-10 rounded-lg transition-colors mt-0.5",
-                                              isSelected ? "text-blue-600" : "text-slate-400 opacity-80"
-                                            )}>
-                                              {details.svg}
-                                            </div>
-                                            
-                                            {/* Support Name */}
-                                            <span className="text-[10px] font-bold tracking-tight uppercase leading-snug mt-1.5 font-sans block truncate w-full text-center">
-                                              {details.label}
-                                            </span>
-                                          </button>
-                                        } />
-                                        <TooltipContent side="top" className="max-w-[250px] p-2.5 text-xs bg-slate-900 border-0 text-white rounded-lg shadow-xl shrink-0 z-50">
-                                          <div className="space-y-1">
-                                            <p className="font-bold text-[10px] text-blue-400 uppercase tracking-widest leading-none mb-1">
-                                              {details.label}
-                                            </p>
-                                            <p className="text-slate-300 text-[10px] sm:text-[10px] leading-relaxed">
-                                              {details.desc}
-                                            </p>
-                                            <div className="mt-2 pt-1.5 border-t border-slate-800 text-[9px] font-mono text-slate-400 flex justify-between gap-1 items-center">
-                                              <span>Limit Equations:</span>
-                                              <span className="text-blue-300 text-[8px] tracking-tight">{details.formula}</span>
-                                            </div>
-                                          </div>
-                                        </TooltipContent>
-                                      </Tooltip>
-                                    </TooltipProvider>
-                                  );
-                                })}
-                              </div>
-                            );
-                          })()}
+                          <Select value={supportCondition} onValueChange={(v: any) => setSupportCondition(v)}>
+                            <SelectTrigger className="bg-white h-8 text-sm">
+                              <SelectValue />
+                            </SelectTrigger>
+                            <SelectContent>
+                              <SelectItem value="simply_supported" className="text-xs">{t.simplySupported}</SelectItem>
+                              <SelectItem value="cantilever" className="text-xs">{t.cantilever}</SelectItem>
+                              <SelectItem value="propped_cantilever" className="text-xs">{t.proppedCantilever}</SelectItem>
+                              <SelectItem value="fixed_fixed" className="text-xs">{t.fixedFixed}</SelectItem>
+                              <SelectItem value="fixed_pinned" className="text-xs">{t.fixedPinned}</SelectItem>
+                              <SelectItem value="continuous" className="text-xs">{t.continuous}</SelectItem>
+                            </SelectContent>
+                          </Select>
                         </div>
                       )}
                     </div>
@@ -2936,38 +2656,13 @@ function App() {
                         <div className="grid gap-1.5">
                           <Label className="text-[10px] uppercase font-bold text-slate-400">{t.sectionType}</Label>
                           <Tabs value={sectionType} onValueChange={(v: any) => setSectionType(v)} className="w-full">
-                            <TabsList className="grid w-full grid-cols-6 h-8 p-1 bg-slate-150 rounded-lg">
-                              <TabsTrigger value="solid" className="text-[10px] flex items-center justify-center gap-1.5 px-1 sm:px-2">
-                                <div className="w-2 h-2 sm:w-2.5 sm:h-2.5 bg-current rounded-sm shrink-0 opacity-80" />
-                                <span className="truncate">{t.solid}</span>
-                              </TabsTrigger>
-                              <TabsTrigger value="hollow" className="text-[10px] flex items-center justify-center gap-1.5 px-1 sm:px-2">
-                                <div className="w-2 h-2 sm:w-2.5 sm:h-2.5 border-[1.5px] border-current bg-transparent rounded-sm shrink-0 opacity-80" />
-                                <span className="truncate">{t.hollow}</span>
-                              </TabsTrigger>
-                              <TabsTrigger value="channel" className="text-[10px] flex items-center justify-center gap-1.5 px-1 sm:px-2">
-                                <div className="w-2 h-2 sm:w-2.5 sm:h-2.5 border-y-[1.5px] border-l-[1.5px] border-current bg-transparent shrink-0 opacity-80" />
-                                <span className="truncate">Channel</span>
-                              </TabsTrigger>
-                              <TabsTrigger value="l-plate" className="text-[10px] flex items-center justify-center gap-1.5 px-1 sm:px-2">
-                                <div className="w-2 h-2 sm:w-2.5 sm:h-2.5 border-b-[1.5px] border-l-[1.5px] border-current bg-transparent shrink-0 opacity-80" />
-                                <span className="truncate">L-Plate</span>
-                              </TabsTrigger>
-                              <TabsTrigger value="i-beam" className="text-[10px] flex items-center justify-center gap-1.5 px-1 sm:px-2">
-                                <div className="flex flex-col items-center justify-center w-2 h-2 sm:w-2.5 sm:h-2.5 shrink-0 opacity-80 gap-[1px]">
-                                  <div className="h-[1.5px] w-2 sm:w-2.5 bg-current" />
-                                  <div className="h-1 sm:h-1.5 w-[1.5px] bg-current" />
-                                  <div className="h-[1.5px] w-2 sm:w-2.5 bg-current" />
-                                </div>
-                                <span className="truncate">I-Beam</span>
-                              </TabsTrigger>
-                              <TabsTrigger value="t-section" className="text-[10px] flex items-center justify-center gap-1.5 px-1 sm:px-2">
-                                <div className="flex flex-col items-center justify-start w-2 h-2 sm:w-2.5 sm:h-2.5 shrink-0 opacity-80 gap-[1px]">
-                                  <div className="h-[1.5px] w-2 sm:w-2.5 bg-current" />
-                                  <div className="h-1.5 sm:h-2 w-[1.5px] bg-current" />
-                                </div>
-                                <span className="truncate">T-Section</span>
-                              </TabsTrigger>
+                            <TabsList className="grid w-full grid-cols-3 sm:grid-cols-6 lg:grid-cols-3 h-auto gap-1 p-1">
+                              <TabsTrigger value="solid" className="text-[10px] py-1.5">{t.solid}</TabsTrigger>
+                              <TabsTrigger value="hollow" className="text-[10px] py-1.5">{t.hollow}</TabsTrigger>
+                              <TabsTrigger value="channel" className="text-[10px] py-1.5">Channel</TabsTrigger>
+                              <TabsTrigger value="l-plate" className="text-[10px] py-1.5">L-Plate</TabsTrigger>
+                              <TabsTrigger value="i-beam" className="text-[10px] py-1.5">I-Beam</TabsTrigger>
+                              <TabsTrigger value="t-section" className="text-[10px] py-1.5">T-Section</TabsTrigger>
                             </TabsList>
                           </Tabs>
                         </div>
@@ -3176,47 +2871,53 @@ function App() {
                 <Info className="w-3.5 h-3.5" />
                 <span className="text-[10px] font-bold uppercase tracking-widest">{t.materialProps}</span>
               </div>
-              <CardTitle className="text-sm sm:text-base">{activeMaterialProps.name}</CardTitle>
+              <CardTitle className="text-sm sm:text-base">{(MATERIALS[material] as any)?.name ?? 'Unknown'}</CardTitle>
             </CardHeader>
             <CardContent className="p-3 sm:p-4 space-y-3">
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-2 gap-3 tabular-nums">
                 <div className="space-y-1">
                   <Tooltip>
                     <TooltipTrigger className="text-[9px] uppercase font-bold text-slate-400 cursor-help hover:text-blue-600 transition-colors flex items-center gap-1 bg-transparent border-none p-0 inline-flex">
-                        Young's Modulus (E) <HelpCircle className="w-2.5 h-2.5" />
+                        Elastic Mod (E) <HelpCircle className="w-2.5 h-2.5" />
                     </TooltipTrigger>
                     <TooltipContent side="top" className="max-w-[200px] text-[10px]">
-                      <p><strong>Elastic Modulus (E)</strong>: A measure of material stiffness. It defines the relationship between stress and strain. Higher E means a stiffer material.</p>
+                      <p><strong>Elastic Modulus (E)</strong>: A measure of material stiffness. Higher E means a stiffer material.</p>
                     </TooltipContent>
                   </Tooltip>
-                  <div className="text-xs font-semibold bg-slate-50 p-1.5 rounded border border-slate-100">
-                    {toDisplay(activeMaterialProps.e, 'stress').toLocaleString()} {u.stress}
+                  <div className="text-xs font-semibold bg-slate-50 p-2 rounded border border-slate-100">
+                    {toDisplay((MATERIALS[material] as any)?.e ?? 70000, 'stress').toLocaleString()} {u.stress}
                   </div>
                 </div>
                 <div className="space-y-1">
                   <Tooltip>
                     <TooltipTrigger className="text-[9px] uppercase font-bold text-slate-400 cursor-help hover:text-blue-600 transition-colors flex items-center gap-1 bg-transparent border-none p-0 inline-flex">
-                        Yield Strength (σy) <HelpCircle className="w-2.5 h-2.5" />
+                        Yield (σy) <HelpCircle className="w-2.5 h-2.5" />
                     </TooltipTrigger>
                     <TooltipContent side="top" className="max-w-[200px] text-[10px]">
-                      <p><strong>Yield Strength</strong>: The stress level at which a material begins to deform plastically. Beyond this point, deformation is permanent.</p>
+                      <p><strong>Yield Strength</strong>: The stress level at which a material begins to deform plastically.</p>
                     </TooltipContent>
                   </Tooltip>
-                  <div className="text-xs font-semibold bg-slate-50 p-1.5 rounded border border-slate-100">
-                    {toDisplay(activeMaterialProps.yield, 'stress').toLocaleString()} {u.stress}
+                  <div className="text-xs font-semibold bg-slate-50 p-2 rounded border border-slate-100">
+                    {toDisplay((MATERIALS[material] as any)?.yield ?? 160, 'stress').toLocaleString()} {u.stress}
                   </div>
                 </div>
                 <div className="space-y-1">
                   <Tooltip>
                     <TooltipTrigger className="text-[9px] uppercase font-bold text-slate-400 cursor-help hover:text-blue-600 transition-colors flex items-center gap-1 bg-transparent border-none p-0 inline-flex">
-                        Poisson's Ratio (ν) <HelpCircle className="w-2.5 h-2.5" />
+                        Poisson (ν) <HelpCircle className="w-2.5 h-2.5" />
                     </TooltipTrigger>
                     <TooltipContent side="top" className="max-w-[200px] text-[10px]">
-                      <p><strong>Poisson's Ratio</strong>: The ratio of transverse strain to axial strain. For most metals, it is around 0.3.</p>
+                      <p><strong>Poisson's Ratio</strong>: The ratio of transverse strain to axial strain.</p>
                     </TooltipContent>
                   </Tooltip>
-                  <div className="text-xs font-semibold bg-slate-50 p-1.5 rounded border border-slate-100">
-                    {activeMaterialProps.poisson?.toFixed(2) ?? '-'}
+                  <div className="text-xs font-semibold bg-slate-50 p-2 rounded border border-slate-100">
+                    {(MATERIALS[material] as any)?.poisson?.toFixed(2) ?? '-'}
+                  </div>
+                </div>
+                <div className="space-y-1">
+                  <span className="text-[9px] uppercase font-bold text-slate-400 block">Allowable (fy/γ)</span>
+                  <div className="text-xs font-semibold bg-emerald-50/70 text-emerald-700 p-2 rounded border border-emerald-100">
+                    {toDisplay(((MATERIALS[material] as any)?.yield ?? 160) / safetyFactor, 'stress').toFixed(unitSystem === 'metric' ? 1 : 0)} {u.stress}
                   </div>
                 </div>
               </div>
@@ -3224,81 +2925,104 @@ function App() {
           </Card>
 
           {/* Seismic Analysis */}
-          <Card className="shadow-sm border-slate-200 overflow-hidden">
-            <CardHeader className="p-3 sm:p-4 border-b bg-slate-50/50">
-              <div className="flex items-center gap-2 text-rose-600 mb-0.5">
-                <Activity className="w-3.5 h-3.5" />
-                <span className="text-[10px] font-bold uppercase tracking-widest">{t.seismic}</span>
-              </div>
-              <CardTitle className="text-sm sm:text-base">{t.seismic}</CardTitle>
-            </CardHeader>
-            <CardContent className="p-3 sm:p-4 space-y-3">
-              <div className="grid gap-1.5">
-                <Label className="text-[10px] uppercase font-bold text-slate-400">{t.seismicRegion}</Label>
-                <Select 
-                  value={seismicRegion} 
-                  onValueChange={(v: any) => {
-                    setSeismicRegion(v);
-                    setSeismicCoeff(SEISMIC_REGIONS[v as keyof typeof SEISMIC_REGIONS].coeff);
-                  }}
-                >
-                  <SelectTrigger className="bg-white h-8 text-sm">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {Object.entries(SEISMIC_REGIONS).map(([key, region]) => (
-                      <SelectItem key={key} value={key} className="text-xs">{region.name}</SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-                <p className="text-[9px] text-slate-400 italic leading-tight">
-                  {SEISMIC_REGIONS[seismicRegion].desc}
-                </p>
-              </div>
+          {(() => {
+            const activeSeismicInfo = SEISMIC_REGIONS[seismicRegion] || SEISMIC_REGIONS.china;
+            const previewSeismicUdl = (totalDeadMagnitude * seismicCoeff) / Math.max(1, length);
+            const hasSeismicLoad = loads.some(l => l.category === 'seismic' && l.type === 'udl');
 
-              <div className="grid gap-1.5">
-                <Label className="text-[10px] uppercase font-bold text-slate-400">{t.seismicCoeff}</Label>
-                <div className="flex flex-col gap-2">
-                  <div className="flex items-center gap-2">
-                    <NumericInputWithControls 
-                      min={0}
-                      max={10}
-                      step={0.01}
-                      precision={2}
-                      value={seismicCoeff} 
-                      onChange={(val) => setSeismicCoeff(val)}
-                      className="flex-1"
-                    />
-                    <Button
-                      variant="ghost"
-                      size="icon"
-                      className="h-7 w-7 text-slate-400 hover:text-blue-600 shrink-0"
-                      onClick={() => setSeismicCoeff(SEISMIC_REGIONS[seismicRegion].coeff)}
-                      title="Reset to region default"
-                    >
-                      <RotateCcw className="h-3 w-3" />
-                    </Button>
+            return (
+              <Card className="shadow-sm border-slate-200 overflow-hidden">
+                <CardHeader className="p-3 sm:p-4 border-b bg-slate-50/50">
+                  <div className="flex items-center justify-between gap-2 mb-0.5">
+                    <div className="flex items-center gap-2 text-rose-600">
+                      <Activity className="w-3.5 h-3.5" />
+                      <span className="text-[10px] font-bold uppercase tracking-widest">{t.seismic}</span>
+                    </div>
+                    <Badge variant="outline" className="text-[9px] font-semibold border-rose-200 bg-rose-50/70 text-rose-700 px-1.5 py-0 truncate max-w-[140px]">
+                      {projectLocation || selectedCodeId}
+                    </Badge>
                   </div>
-                  <Button 
-                    variant="outline" 
-                    size="sm" 
-                    className="w-full gap-2 h-8 border-rose-200 text-rose-600 hover:bg-rose-50 text-[10px] font-bold uppercase tracking-wider"
-                    onClick={applySeismicLoad}
-                  >
-                    <PlusCircle className="w-3 h-3" />
-                    {t.applySeismic}
-                  </Button>
-                </div>
-                <div className="flex justify-between text-[9px] text-slate-400 font-medium px-1">
-                  <span>Total Dead Load:</span>
-                  <span>{unitSystem === 'metric' ? (totalDeadMagnitude / 1000).toFixed(2) + ' kN' : (toDisplay(totalDeadMagnitude, 'force') / 1000).toFixed(2) + ' kip'}</span>
-                </div>
-              </div>
-            </CardContent>
-          </Card>
+                  <CardTitle className="text-sm sm:text-base">{t.seismic}</CardTitle>
+                </CardHeader>
+                <CardContent className="p-3 sm:p-4 space-y-3">
+                  <div className="grid gap-1.5">
+                    <Label className="text-[10px] uppercase font-bold text-slate-400">{t.seismicRegion}</Label>
+                    <Select
+                      value={SEISMIC_REGIONS[seismicRegion] ? seismicRegion : 'china'}
+                      onValueChange={(v: any) => {
+                        const key = v as keyof typeof SEISMIC_REGIONS;
+                        if (SEISMIC_REGIONS[key]) {
+                          setSeismicRegion(key);
+                          setSeismicCoeff(SEISMIC_REGIONS[key].coeff);
+                        }
+                      }}
+                    >
+                      <SelectTrigger className="bg-white h-8 text-sm">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {Object.entries(SEISMIC_REGIONS).map(([key, region]) => (
+                          <SelectItem key={key} value={key} className="text-xs">{region.name}</SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                    <p className="text-[10px] text-slate-500 leading-tight">
+                      {activeSeismicInfo.desc} · ag = {activeSeismicInfo.accel.toFixed(2)}g
+                    </p>
+                  </div>
+
+                  <div className="grid gap-1.5">
+                    <Label className="text-[10px] uppercase font-bold text-slate-400">{t.seismicCoeff}</Label>
+                    <div className="flex flex-col gap-2">
+                      <div className="flex items-center gap-2">
+                        <NumericInputWithControls
+                          min={0}
+                          max={10}
+                          step={0.01}
+                          precision={2}
+                          value={seismicCoeff}
+                          onChange={(val) => setSeismicCoeff(val)}
+                          className="flex-1"
+                        />
+                        <Button
+                          variant="ghost"
+                          size="icon"
+                          className="h-7 w-7 text-slate-400 hover:text-blue-600 shrink-0"
+                          onClick={() => setSeismicCoeff(activeSeismicInfo.coeff)}
+                          title="Reset to region default"
+                        >
+                          <RotateCcw className="h-3 w-3" />
+                        </Button>
+                      </div>
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        className="w-full gap-2 h-8 border-rose-200 text-rose-600 hover:bg-rose-50 text-[10px] font-bold uppercase tracking-wider"
+                        onClick={applySeismicLoad}
+                      >
+                        <PlusCircle className="w-3 h-3" />
+                        {hasSeismicLoad ? 'Update Seismic Load' : t.applySeismic}
+                      </Button>
+                    </div>
+                    <div className="flex justify-between text-[10px] text-slate-500 font-medium px-1 tabular-nums">
+                      <span>Dead Load / Est. Fs:</span>
+                      <span>
+                        {unitSystem === 'metric'
+                          ? `${(totalDeadMagnitude / 1000).toFixed(2)} kN → ${previewSeismicUdl.toFixed(3)} N/mm`
+                          : `${(toDisplay(totalDeadMagnitude, 'force') / 1000).toFixed(2)} kip → ${toDisplay(previewSeismicUdl, 'udl').toFixed(3)} ${u.udl}`}
+                      </span>
+                    </div>
+                  </div>
+                </CardContent>
+              </Card>
+            );
+          })()}
 
                 {/* Loads */}
-                <Card className="shadow-sm border-slate-200 overflow-hidden">
+                <Card className={cn(
+                  "md:col-span-2 shadow-sm border-slate-200 overflow-hidden",
+                  isBiViewMode ? "lg:col-span-3 xl:col-span-4" : "lg:col-span-1"
+                )}>
                   <CardHeader className="p-3 sm:p-4 border-b bg-slate-50/50 flex flex-row items-center justify-between space-y-0">
                     <div>
                       <div className="flex items-center gap-2 text-blue-600 mb-0.5">
@@ -3319,7 +3043,12 @@ function App() {
                       </Button>
                     </div>
                   </CardHeader>
-                  <CardContent className="p-2 sm:p-3 space-y-2">
+                  <CardContent className={cn(
+                    "p-2 sm:p-3 grid gap-2.5",
+                    isBiViewMode
+                      ? "grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4"
+                      : "grid-cols-1 md:grid-cols-2 lg:grid-cols-1"
+                  )}>
                     {loads.map((load, idx) => (
                 <div key={load.id} className="relative overflow-hidden rounded-lg border bg-white group hover:border-blue-200 transition-colors">
                   {/* Swipe Action Background */}
@@ -3437,7 +3166,18 @@ function App() {
                           </div>
                           {load.type === 'point' && (
                             <div className="space-y-1 sm:space-y-0.5">
-                              <Label className="text-[10px] sm:text-[8px] uppercase font-bold text-slate-400">Pos ({u.length})</Label>
+                              <div className="flex items-center justify-between">
+                                <Label className="text-[10px] sm:text-[8px] uppercase font-bold text-slate-400">Pos ({u.length})</Label>
+                                <button 
+                                  type="button"
+                                  onClick={() => handleOpenSuggestModal(load.id)}
+                                  className="text-[8px] sm:text-[9px] font-bold text-blue-600 hover:text-blue-700 flex items-center gap-0.5 px-1 py-0.5 rounded hover:bg-blue-50 transition-colors cursor-pointer"
+                                  title="Suggest optimized placement to minimize mid-span deflection"
+                                >
+                                  <Zap className="w-2.5 h-2.5 text-amber-500 fill-amber-500" />
+                                  Suggest
+                                </button>
+                              </div>
                               <NumericInputWithControls 
                                 min={0}
                                 max={toDisplay(length, 'length')}
@@ -3462,6 +3202,28 @@ function App() {
                             </div>
                           )}
                         </div>
+
+                        {load.type === 'point' && (
+                          <div className="pt-2 mt-2 border-t border-slate-200/60 flex items-center justify-between gap-2">
+                            <div className="flex items-center gap-1.5 text-[9px] sm:text-[10px] text-slate-500 truncate">
+                              <div className="w-1.5 h-1.5 rounded-full bg-amber-500 animate-pulse shrink-0" />
+                              <span className="truncate">
+                                Mid-span defl: <strong className="text-slate-800 font-semibold">{midSpanDeflMagnitude.toFixed(2)} {u.length}</strong>
+                              </span>
+                            </div>
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="outline"
+                              onClick={() => handleOpenSuggestModal(load.id)}
+                              className="h-6.5 text-[10px] font-bold text-blue-600 hover:text-blue-700 bg-blue-50/80 hover:bg-blue-100 border-blue-200/90 px-2.5 py-0 gap-1.5 rounded-md cursor-pointer shrink-0 transition-all shadow-2xs hover:shadow-xs"
+                              title="Suggest an optimized placement for this point load to minimize mid-span deflection"
+                            >
+                              <Zap className="w-3 h-3 text-amber-500 fill-amber-500" />
+                              Suggest Load Placement
+                            </Button>
+                          </div>
+                        )}
 
                         {load.type === 'trapezoidal' && (
                           <div className="grid grid-cols-2 gap-3 sm:gap-2 mt-2 sm:mt-1.5">
@@ -3494,7 +3256,7 @@ function App() {
               </div>
             ))}
               {loads.length === 0 && (
-                <div className="text-center py-8 text-slate-400 border-2 border-dashed rounded-lg">
+                <div className="md:col-span-2 lg:col-span-1 text-center py-8 text-slate-400 border-2 border-dashed rounded-lg">
                   <p className="text-sm">No loads applied</p>
                 </div>
               )}
@@ -3502,11 +3264,10 @@ function App() {
           </Card>
         </div>
       </div>
-    </div>
 
                 {/* Right Column: Results & Visuals */}
                 <div className={cn(
-                  "h-full overflow-y-auto p-3 sm:p-6 space-y-4 sm:space-y-6 no-scrollbar print:block bg-slate-50/50",
+                  "p-3.5 sm:p-5 lg:p-6 space-y-5 sm:space-y-6 print:block bg-slate-50/50 min-w-0",
                   isBiViewMode ? "lg:col-span-12" : "lg:col-span-8 xl:col-span-9",
                   mobileTab !== 'results' && "hidden lg:block"
                 )}>
@@ -3521,7 +3282,7 @@ function App() {
                           <div className="flex gap-2"><span className="font-bold text-slate-700">Description:</span> <span className="truncate max-w-[200px]">{projectDescription || 'N/A'}</span></div>
                           <div className="flex gap-2"><span className="font-bold text-slate-700">Design Code:</span> <span className="text-blue-700 font-bold">{selectedCodeId}</span></div>
                           <div className="flex gap-2"><span className="font-bold text-slate-700">Combination:</span> <span>{activeCombination.name}</span></div>
-                          <div className="flex gap-2"><span className="font-bold text-slate-700">Material:</span> <span>{activeMaterialProps.name}</span></div>
+                          <div className="flex gap-2"><span className="font-bold text-slate-700">Material:</span> <span>{(MATERIALS[material] as any)?.name ?? 'Unknown'}</span></div>
                           <div className="flex gap-2"><span className="font-bold text-slate-700">Span:</span> <span>{toDisplay(length ?? 0, 'length').toFixed(unitSystem === 'metric' ? 0 : 2)} {u.length}</span></div>
                           <div className="flex gap-2"><span className="font-bold text-slate-700">Section:</span> <span>{(['hollow', 'channel', 'i-beam', 't-section'].includes(sectionType)) ? `${toDisplay(width ?? 0, 'length').toFixed(unitSystem === 'metric' ? 0 : 2)}x${toDisplay(height ?? 0, 'length').toFixed(unitSystem === 'metric' ? 0 : 2)}x${toDisplay(thickness ?? 0, 'length').toFixed(unitSystem === 'metric' ? 1 : 3)}${u.length}` : `${toDisplay(width ?? 0, 'length').toFixed(unitSystem === 'metric' ? 0 : 2)}x${toDisplay(height ?? 0, 'length').toFixed(unitSystem === 'metric' ? 0 : 2)}${u.length}`}</span></div>
                         </div>
@@ -3541,7 +3302,7 @@ function App() {
                     </div>
                   </div>
           {isBiViewMode ? (
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 items-start">
               <div className="space-y-4">
                 <div className="flex items-center justify-between px-2">
                   <h2 className="text-lg font-bold text-slate-900">Primary Project</h2>
@@ -3636,14 +3397,14 @@ function App() {
           
           {/* Structural Visualization */}
           {calculationMode === 'beam' ? (
-            <Card className="shadow-sm border-slate-200 overflow-hidden">
-            <CardHeader className="flex flex-row items-center justify-between py-3">
+            <Card className="shadow-sm border-slate-200 overflow-hidden rounded-2xl bg-white">
+            <CardHeader className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 py-3.5 px-4 sm:px-6 border-b bg-slate-50/50">
               <div>
                 <CardTitle className="text-sm font-bold uppercase tracking-tight text-slate-900">{t.structuralModel}</CardTitle>
-                <CardDescription className="text-[10px]">Physical model with real-time integration</CardDescription>
+                <CardDescription className="text-[11px]">Physical model with real-time integration</CardDescription>
               </div>
-              <div className="flex items-center gap-3 bg-slate-50 p-1.5 rounded-lg border border-slate-200">
-                <div className="flex items-center gap-1.5 px-2 py-1 bg-white rounded shadow-sm border border-slate-100">
+              <div className="flex flex-wrap items-center gap-2 bg-slate-100/70 p-1 rounded-lg border border-slate-200 self-start sm:self-auto">
+                <div className="flex items-center gap-1.5 px-2.5 py-1 bg-white rounded-md shadow-2xs border border-slate-100">
                   <span className="text-[9px] font-bold text-blue-600 uppercase">Deflection</span>
                   <Switch 
                     className="scale-75"
@@ -3651,7 +3412,7 @@ function App() {
                     onCheckedChange={(v) => setVisualAnalysisOptions(prev => ({ ...prev, deflection: v }))} 
                   />
                 </div>
-                <div className="flex items-center gap-1.5 px-2 py-1 bg-white rounded shadow-sm border border-slate-100">
+                <div className="flex items-center gap-1.5 px-2.5 py-1 bg-white rounded-md shadow-2xs border border-slate-100">
                   <span className="text-[9px] font-bold text-amber-600 uppercase">Stress</span>
                   <Switch 
                     className="scale-75"
@@ -3889,20 +3650,20 @@ function App() {
                 </g>
               </svg>
             </CardContent>
-            <CardFooter className="bg-slate-50 border-t py-2 px-6 flex items-center justify-between">
-              <div className="flex items-center gap-4 text-[9px] font-bold text-slate-400 uppercase tracking-widest">
-                <div className="flex items-center gap-1"><div className="w-2 h-2 rounded-full bg-blue-500" /> Low Stress</div>
-                <div className="flex items-center gap-1"><div className="w-2 h-2 rounded-full bg-emerald-500" /> safe</div>
-                <div className="flex items-center gap-1"><div className="w-2 h-2 rounded-full bg-amber-500" /> Warning</div>
-                <div className="flex items-center gap-1"><div className="w-2 h-2 rounded-full bg-red-500" /> Critical</div>
+            <CardFooter className="bg-slate-50 border-t py-2.5 px-4 sm:px-6 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-3 sm:gap-4 text-[9px] font-bold text-slate-500 uppercase tracking-widest">
+                <div className="flex items-center gap-1.5"><div className="w-2 h-2 rounded-full bg-blue-500" /> Low Stress</div>
+                <div className="flex items-center gap-1.5"><div className="w-2 h-2 rounded-full bg-emerald-500" /> Safe</div>
+                <div className="flex items-center gap-1.5"><div className="w-2 h-2 rounded-full bg-amber-500" /> Warning</div>
+                <div className="flex items-center gap-1.5"><div className="w-2 h-2 rounded-full bg-red-500" /> Critical</div>
               </div>
-              <div className="text-[10px] font-mono text-slate-500 italic">
-                {visualAnalysisOptions.deflection ? "Elastic Curve Visualization active (Scale: ~20x)" : "Show deflection for elastic curve"}
+              <div className="text-[10px] font-mono text-slate-500">
+                {visualAnalysisOptions.deflection ? "Elastic Curve Visualization active (Scale: ~20x)" : "Enable deflection for elastic curve"}
               </div>
             </CardFooter>
           </Card>
           ) : (
-            <Card className="shadow-sm border-slate-200 overflow-hidden">
+            <Card className="shadow-sm border-slate-200 overflow-hidden rounded-2xl bg-white">
                <CardHeader className="py-3">
                  <CardTitle className="text-sm font-bold uppercase tracking-tight text-slate-900">Panel Geometry Visualization</CardTitle>
                  <CardDescription className="text-[10px]">Plan view of selected panel and stiffeners</CardDescription>
@@ -3955,16 +3716,16 @@ function App() {
             </Card>
           )}
           {/* Calculation Notes */}
-          <Card className="shadow-sm border-slate-200">
-            <CardHeader className="p-3 sm:p-4 border-b bg-slate-50/50 flex flex-row items-center justify-between">
-              <CardTitle className="text-lg">{t.notes}</CardTitle>
-              <div className="flex items-center gap-2 bg-white px-3 py-1.5 rounded-full border border-slate-200 shadow-sm">
-                <span className="text-[10px] font-bold text-slate-500 uppercase tracking-tight">Show Calculus Steps</span>
+          <Card className="shadow-sm border-slate-200 rounded-2xl overflow-hidden bg-white">
+            <CardHeader className="p-4 sm:px-6 border-b bg-slate-50/50 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <CardTitle className="text-base sm:text-lg">{t.notes}</CardTitle>
+              <div className="flex items-center gap-2 bg-white px-3 py-1.5 rounded-lg border border-slate-200 shadow-2xs self-start sm:self-auto">
+                <span className="text-[10px] font-bold text-slate-600 uppercase tracking-tight">Show Calculus Steps</span>
                 <Switch checked={showCalculusSteps} onCheckedChange={setShowCalculusSteps} />
               </div>
             </CardHeader>
-            <CardContent className="space-y-4 text-sm text-slate-600">
-              <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+            <CardContent className="p-4 sm:p-6 space-y-4 text-sm text-slate-600">
+              <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-5 sm:gap-6">
                 <div className="space-y-2">
                   <h4 className="font-bold text-slate-900 flex items-center gap-2">
                     <div className="w-1.5 h-4 bg-blue-500 rounded-full" />
@@ -4004,7 +3765,7 @@ function App() {
                     )}
                   </ul>
                 </div>
-                <div className="space-y-2">
+                <div className="space-y-2 md:col-span-2 xl:col-span-1">
                   <h4 className="font-bold text-slate-900 flex items-center gap-2">
                     <div className="w-1.5 h-4 bg-blue-500 rounded-full" />
                     {t.materialProps}
@@ -4012,20 +3773,20 @@ function App() {
                   <div className="bg-slate-50 p-3 rounded-lg border border-slate-100 space-y-1.5">
                     <div className="flex justify-between items-center">
                       <span className="text-[10px] text-slate-500">Elastic Modulus (E)</span>
-                      <span className="text-[10px] font-mono font-bold text-blue-600">{toDisplay(activeMaterialProps.e, 'stress').toLocaleString()} {u.stress}</span>
+                      <span className="text-[10px] font-mono font-bold text-blue-600">{toDisplay((MATERIALS[material] as any)?.e ?? 70000, 'stress').toLocaleString()} {u.stress}</span>
                     </div>
                     <div className="flex justify-between items-center">
                       <span className="text-[10px] text-slate-500">Yield Strength (fy)</span>
-                      <span className="text-[10px] font-mono font-bold text-blue-600">{toDisplay(activeMaterialProps.yield, 'stress').toFixed(0)} {u.stress}</span>
+                      <span className="text-[10px] font-mono font-bold text-blue-600">{toDisplay((MATERIALS[material] as any)?.yield ?? 160, 'stress').toFixed(0)} {u.stress}</span>
                     </div>
                     <div className="flex justify-between items-center">
                       <span className="text-[10px] text-slate-500">Poisson's Ratio (ν)</span>
-                      <span className="text-[10px] font-mono font-bold text-blue-600">{activeMaterialProps.poisson?.toFixed(2) ?? '-'}</span>
+                      <span className="text-[10px] font-mono font-bold text-blue-600">{(MATERIALS[material] as any)?.poisson?.toFixed(2) ?? '-'}</span>
                     </div>
                     <div className="flex justify-between items-center pt-1 border-t border-slate-200">
                       <span className="text-[10px] text-slate-500">Allowable Stress</span>
                       <span className="text-[10px] font-mono font-bold text-green-600">
-                        {toDisplay(activeMaterialProps.yield / safetyFactor, 'stress').toFixed(unitSystem === 'metric' ? 1 : 0)} {u.stress}
+                        {toDisplay(((MATERIALS[material] as any)?.yield ?? 160) / safetyFactor, 'stress').toFixed(unitSystem === 'metric' ? 1 : 0)} {u.stress}
                       </span>
                     </div>
                   </div>
@@ -4082,7 +3843,8 @@ function App() {
               />
             </motion.div>
           )}
-        </div>
+                </div>
+              </div>
             </motion.div>
           )}
 
@@ -4106,8 +3868,8 @@ function App() {
                   </p>
                 </div>
 
-                <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
-                  <div className="lg:col-span-2 space-y-8">
+                <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 sm:gap-8 items-start">
+                  <div className="lg:col-span-8 space-y-6 sm:space-y-8">
                     {/* Methodology */}
                     <section className="p-6 sm:p-8 rounded-3xl bg-white border border-slate-100 shadow-sm space-y-6">
                       <h3 className="text-xl font-bold flex items-center gap-3 text-slate-900">
@@ -4239,27 +4001,27 @@ function App() {
                     </section>
                   </div>
 
-                  <div className="space-y-8">
+                  <div className="lg:col-span-4 grid grid-cols-1 md:grid-cols-2 lg:grid-cols-1 gap-6 sm:gap-8 items-start">
                     {/* Supported Standards */}
-                    <section className="p-6 rounded-3xl bg-slate-50 border border-slate-200/80 text-slate-800 shadow-sm space-y-6">
-                      <h3 className="text-lg font-black flex items-center gap-3 text-slate-900">
-                        <Globe className="w-5 h-5 text-blue-600" />
+                    <section className="p-6 rounded-3xl bg-slate-900 text-white shadow-xl space-y-6">
+                      <h3 className="text-lg font-bold flex items-center gap-3">
+                        <Globe className="w-5 h-5 text-blue-400" />
                         Supported Standards
                       </h3>
                       <div className="space-y-6 max-h-[800px] overflow-y-auto pr-2 custom-scrollbar">
                         {Array.from(new Set(CODES_OF_PRACTICE.map(c => c.region))).map(region => (
                           <div key={region} className="space-y-3">
-                            <h4 className="text-[10px] font-black text-blue-600 uppercase tracking-widest flex items-center gap-2">
-                              <span className="h-px flex-1 bg-slate-200"></span>
+                            <h4 className="text-[10px] font-black text-blue-400 uppercase tracking-widest flex items-center gap-2">
+                              <span className="h-px flex-1 bg-blue-900/50"></span>
                               {region}
                             </h4>
                             <div className="space-y-2">
                               {CODES_OF_PRACTICE.filter(c => c.region === region).map(item => (
-                                <div key={item.country} className="p-3 rounded-xl bg-white border border-slate-200/70 hover:bg-slate-100/50 transition-colors shadow-[0_1px_2px_rgba(0,0,0,0.02)]">
-                                  <div className="text-xs font-bold mb-1 text-slate-800">{item.country}</div>
+                                <div key={item.country} className="p-3 rounded-xl bg-white/5 border border-white/10 hover:bg-white/10 transition-colors">
+                                  <div className="text-xs font-bold mb-1">{item.country}</div>
                                   <div className="flex flex-wrap gap-1">
                                     {item.codes.map((code, idx) => (
-                                      <span key={idx} className="text-[8px] px-1.5 py-0.5 bg-blue-50/80 text-blue-600 rounded border border-blue-100">
+                                      <span key={idx} className="text-[8px] px-1.5 py-0.5 bg-blue-500/20 text-blue-300 rounded border border-blue-500/30">
                                         {code.split(' (')[0]}
                                       </span>
                                     ))}
@@ -4459,17 +4221,30 @@ function App() {
           </motion.div>
         )}
       </AnimatePresence>
+
+      <Dialog open={suggestModalOpen} onOpenChange={setSuggestModalOpen}>
+        <SuggestLoadPlacementDialog
+          suggestion={currentSuggestion}
+          beamProps={beamProps}
+          loads={loads}
+          activeCombination={activeCombination}
+          unitSystem={unitSystem}
+          u={u}
+          toDisplay={toDisplay}
+          fromDisplay={fromDisplay}
+          onApply={handleApplySuggestedPosition}
+          onClose={() => setSuggestModalOpen(false)}
+        />
+      </Dialog>
     </div>
     </TooltipProvider>
   );
 }
 
-function Root() {
+export default function Root() {
   return (
     <ErrorBoundary>
       <App />
     </ErrorBoundary>
   );
 }
-
-export default Root;
